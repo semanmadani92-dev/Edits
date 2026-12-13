@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""Dark-fantasy gothic castle walk-through (Blender, procedural + CC0 Poly Haven assets).
+
+Three halls along +y:  entrance hall (y 0-10) -> long gallery (y 11-27) -> final hall (y 28-40).
+Stone walls, columns every 4 m, ribbed pointed vaults, pointed-arch doorways, chandeliers,
+gold-brown banners, gothic statues, shields; framed canvases between the columns and one big
+painting on the end wall that the camera pushes into.
+
+    python gothic_castle.py --canvases a.jpg ... --final erdtree.jpg --out frames/ \
+        [--seconds 20] [--start 1 --end N] [--size 720x1280] [--samples 32]
+Deterministic: several workers can each render a frame range of the same scene.
+Assets: python getassets.py  (Poly Haven, CC0) -> assets/polyhaven/
+"""
+import argparse
+import math
+from pathlib import Path
+
+PH = Path(__file__).parent / "assets" / "polyhaven"
+HALF_W = 4.5             # hall half-width (m)
+WALL_H = 6.0             # vault springing height
+ROOMS = [(0.0, 10.0), (11.0, 27.0), (28.0, 40.0)]
+PARTS = [(10.0, 11.0), (27.0, 28.0)]
+END_Y = 40.0
+EYE = 1.7
+
+
+# ------------------------------------------------------------------ materials
+def tex_mat(bpy, name, folder, scale=0.5, tint=(1, 1, 1), rough_mul=1.0, bump=1.0):
+    """World-space box-projected PBR material from a Poly Haven texture folder (no UVs needed)."""
+    t = PH / folder / "textures"
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (scale, scale, scale)
+    nt.links.new(geo.outputs["Position"], mp.inputs["Vector"])
+
+    def img(kind, non_color=False):
+        f = next(t.glob(f"*_{kind}_*.jpg"), None)
+        if f is None:
+            return None
+        n = nt.nodes.new("ShaderNodeTexImage")
+        n.image = bpy.data.images.load(str(f))
+        if non_color:
+            n.image.colorspace_settings.name = "Non-Color"
+        n.projection, n.projection_blend = "BOX", 0.25
+        nt.links.new(mp.outputs["Vector"], n.inputs["Vector"])
+        return n
+    d = img("diff")
+    if d:
+        mix = nt.nodes.new("ShaderNodeMix")
+        mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
+        mix.inputs["Factor"].default_value = 1.0
+        nt.links.new(d.outputs["Color"], mix.inputs[6])
+        mix.inputs[7].default_value = (*tint, 1)
+        nt.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
+    r = img("rough", True)
+    if r:
+        m = nt.nodes.new("ShaderNodeMath")
+        m.operation, m.inputs[1].default_value = "MULTIPLY", rough_mul
+        nt.links.new(r.outputs["Color"], m.inputs[0])
+        nt.links.new(m.outputs[0], bsdf.inputs["Roughness"])
+    nrm = img("nor_gl", True)
+    if nrm:
+        nm = nt.nodes.new("ShaderNodeNormalMap")
+        nm.inputs["Strength"].default_value = bump
+        nt.links.new(nrm.outputs["Color"], nm.inputs["Color"])
+        nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+    return mat
+
+
+def flat_mat(bpy, name, color, metallic=0.0, rough=0.5, emit=None, emit_strength=0.0):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    b = mat.node_tree.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (*color, 1)
+    b.inputs["Metallic"].default_value = metallic
+    b.inputs["Roughness"].default_value = rough
+    if emit:
+        b.inputs["Emission Color"].default_value = (*emit, 1)
+        b.inputs["Emission Strength"].default_value = emit_strength
+    return mat
+
+
+def image_mat(bpy, name, image, emit_strength=0.6):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    b = nt.nodes["Principled BSDF"]
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = bpy.data.images.load(str(image))
+    nt.links.new(tex.outputs["Color"], b.inputs["Base Color"])
+    nt.links.new(tex.outputs["Color"], b.inputs["Emission Color"])
+    b.inputs["Emission Strength"].default_value = emit_strength
+    b.inputs["Roughness"].default_value = 0.7
+    return mat
+
+
+# ------------------------------------------------------------------ geometry helpers
+def box(bpy, name, x0, x1, y0, y1, z0, z1, mat):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
+    o = bpy.context.active_object
+    o.name = name
+    o.scale = (x1 - x0, y1 - y0, z1 - z0)
+    bpy.ops.object.transform_apply(scale=True)
+    o.data.materials.append(mat)
+    return o
+
+
+def pointed_arch_pts(half, spring, n=14):
+    """Equilateral pointed arch outline (x, z) from left springing point over the apex to the right."""
+    s = 2 * half
+    left = [(half + s * math.cos(math.radians(a)), spring + s * math.sin(math.radians(a)))
+            for a in [180 - 60 * i / n for i in range(n + 1)]]
+    right = [(-x, z) for x, z in reversed(left)]
+    return left + right[1:]
+
+
+def curve_from_pts(bpy, name, pts_xz, y, mat, bevel=0.0, extrude=0.0):
+    cu = bpy.data.curves.new(name, "CURVE")
+    cu.dimensions = "3D"
+    sp = cu.splines.new("POLY")
+    sp.points.add(len(pts_xz) - 1)
+    for p, (x, z) in zip(sp.points, pts_xz):
+        p.co = (x, y, z, 1)
+    cu.bevel_depth = bevel
+    cu.bevel_resolution = 3
+    o = bpy.data.objects.new(name, cu)
+    bpy.context.scene.collection.objects.link(o)
+    o.data.materials.append(mat)
+    return o
+
+
+def vault(bpy, y0, y1, mat):
+    """Pointed barrel vault over a hall, as a mesh swept along y."""
+    import bmesh
+    pts = pointed_arch_pts(HALF_W, WALL_H, 20)
+    me = bpy.data.meshes.new("vault")
+    bm = bmesh.new()
+    a = [bm.verts.new((x, y0, z)) for x, z in pts]
+    b = [bm.verts.new((x, y1, z)) for x, z in pts]
+    for i in range(len(pts) - 1):
+        bm.faces.new((a[i], a[i + 1], b[i + 1], b[i]))
+    bm.normal_update()
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("vault", me)
+    bpy.context.scene.collection.objects.link(o)
+    o.data.materials.append(mat)
+    mod = o.modifiers.new("solid", "SOLIDIFY")
+    mod.thickness = 0.4
+    return o
+
+
+def wall_with_door(bpy, y0, y1, mat, door_half=1.6, door_spring=3.6):
+    """Partition wall (full vault height) with a pointed-arch doorway cut by a boolean."""
+    w = box(bpy, "partition", -HALF_W - 0.5, HALF_W + 0.5, y0, y1, 0, WALL_H + 0.9 * 2 * HALF_W, mat)
+    import bmesh
+    pts = [(-door_half, 0.0)] + pointed_arch_pts(door_half, door_spring) + [(door_half, 0.0)]
+    me = bpy.data.meshes.new("door_cut")
+    bm = bmesh.new()
+    a = [bm.verts.new((x, y0 - 0.5, z)) for x, z in pts]
+    b = [bm.verts.new((x, y1 + 0.5, z)) for x, z in pts]
+    bm.faces.new(a)
+    bm.faces.new(list(reversed(b)))
+    for i in range(len(pts)):
+        j = (i + 1) % len(pts)
+        bm.faces.new((a[i], a[j], b[j], b[i]))
+    bm.normal_update()
+    bm.to_mesh(me)
+    bm.free()
+    cut = bpy.data.objects.new("door_cut", me)
+    bpy.context.scene.collection.objects.link(cut)
+    m = w.modifiers.new("door", "BOOLEAN")
+    m.object, m.operation = cut, "DIFFERENCE"
+    bpy.context.view_layer.objects.active = w
+    bpy.ops.object.modifier_apply(modifier="door")
+    bpy.data.objects.remove(cut)
+    return w
+
+
+def column(bpy, x, y, stone, trim):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=0.42, depth=WALL_H - 0.8, location=(x, y, WALL_H / 2))
+    c = bpy.context.active_object
+    c.data.materials.append(stone)
+    box(bpy, "base", x - 0.6, x + 0.6, y - 0.6, y + 0.6, 0, 0.45, trim)
+    box(bpy, "capital", x - 0.62, x + 0.62, y - 0.62, y + 0.62, WALL_H - 0.4, WALL_H, trim)
+
+
+def _bounds(bpy, objs):
+    import mathutils
+    bpy.context.view_layer.update()
+    pts = [o.matrix_world @ mathutils.Vector(c) for o in objs if o.type == "MESH" for c in o.bound_box]
+    return [min(p[i] for p in pts) for i in range(3)], [max(p[i] for p in pts) for i in range(3)]
+
+
+def import_model(bpy, folder, loc, rot_z=0.0, target_size=None, axis=2, anchor="bottom"):
+    """Import a Poly Haven glTF, scale it to target_size (along axis), keep its own import transform,
+    then place it so its bottom (or top, for hanging things) centre sits at loc."""
+    f = next((PH / folder).glob("*.gltf"))
+    before = set(bpy.context.scene.objects)
+    bpy.ops.import_scene.gltf(filepath=str(f))
+    new = [o for o in bpy.context.scene.objects if o not in before]
+    roots = [o for o in new if o.parent is None]
+    k = 1.0
+    if target_size:
+        mn, mx = _bounds(bpy, new)
+        k = target_size / max(mx[axis] - mn[axis], 1e-3)
+    for r in roots:   # multiply, don't overwrite: glTF roots often carry a unit scale / axis rotation
+        r.scale = (r.scale[0] * k, r.scale[1] * k, r.scale[2] * k)
+        r.rotation_euler[2] += rot_z
+    mn, mx = _bounds(bpy, new)
+    cx, cy = (mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2
+    cz = mn[2] if anchor == "bottom" else mx[2]
+    for r in roots:
+        r.location = (r.location[0] + loc[0] - cx, r.location[1] + loc[1] - cy, r.location[2] + loc[2] - cz)
+    return new
+
+
+def framed_canvas(bpy, image, x, y, z, width, facing, gold, wood):
+    """facing: +1 on the left wall (looks +x), -1 on the right wall, 0 = end wall (looks -y)."""
+    from PIL import Image
+    w_px, h_px = Image.open(image).size
+    h = width * h_px / w_px
+    bpy.ops.mesh.primitive_plane_add(size=1)
+    pic = bpy.context.active_object
+    pic.scale = (width, h, 1)
+    pic.data.materials.append(image_mat(bpy, f"canvas_{Path(image).stem}", image))
+    pieces = [pic]
+    for mat, pad, depth, off in ((wood, 0.34, 0.08, -0.03), (gold, 0.2, 0.12, -0.01)):
+        bpy.ops.mesh.primitive_cube_add(size=1)
+        fr = bpy.context.active_object
+        fr.scale = (width + pad, h + pad, depth)
+        bev = fr.modifiers.new("bevel", "BEVEL")
+        bev.width, bev.segments = 0.04, 2
+        fr.data.materials.append(mat)
+        fr["off"] = off
+        pieces.append(fr)
+    for o in pieces:
+        off = o.get("off", 0.07)
+        if facing == 0:
+            o.rotation_euler = (math.radians(90), 0, math.radians(180))
+            o.location = (x, y - off, z)
+        else:
+            o.rotation_euler = (math.radians(90), 0, math.radians(-90 if facing > 0 else 90))
+            o.location = (x + facing * off, y, z)
+    return pic
+
+
+def banner(bpy, x, y, facing, cloth, trim):
+    import bmesh
+    me = bpy.data.meshes.new("banner")
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=6, y_segments=16, size=0.5)
+    for v in bm.verts:  # gentle folds + pointed bottom
+        v.co.z = 0.04 * math.sin(v.co.x * 18)
+        if v.co.y < -0.45:
+            v.co.y -= 0.12 * (1 - abs(v.co.x) * 2)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("banner", me)
+    bpy.context.scene.collection.objects.link(o)
+    o.data.materials.append(cloth)
+    o.scale = (1.1, 3.4, 1)
+    o.rotation_euler = (math.radians(90), 0, math.radians(-90 if facing > 0 else 90))
+    o.location = (x, y, 4.2)
+    rod = box(bpy, "rod", x - 0.05, x + 0.05, y - 0.7, y + 0.7, 5.95, 6.05, trim)
+    return o, rod
+
+
+# ------------------------------------------------------------------ scene
+def build(bpy, canvases, final, size, samples):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = samples
+    sc.cycles.use_denoising = True
+    sc.cycles.max_bounces = 4
+    sc.cycles.light_sampling_threshold = 0.02
+    sc.render.resolution_x, sc.render.resolution_y = size
+    sc.view_settings.view_transform = "AgX"
+    looks = [l.identifier for l in bpy.types.ColorManagedViewSettings.bl_rna.properties["look"].enum_items]
+    for want in ("AgX - Medium High Contrast", "AgX - High Contrast", "Medium High Contrast"):
+        if want in looks:
+            sc.view_settings.look = want
+            break
+    sc.view_settings.exposure = -0.4
+    world = bpy.data.worlds.new("dark")
+    world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.004, 0.005, 0.009, 1)
+    sc.world = world
+
+    wall = tex_mat(bpy, "wall", "medieval_blocks_02", 0.32, (0.24, 0.25, 0.27), bump=1.4)
+    stone = tex_mat(bpy, "stone", "medieval_blocks_03", 0.45, (0.27, 0.27, 0.29), bump=1.2)
+    trim = tex_mat(bpy, "trim", "medieval_blocks_03", 0.9, (0.17, 0.17, 0.18))
+    floor = tex_mat(bpy, "floor", "cobblestone_floor_03", 0.3, (0.22, 0.22, 0.23), rough_mul=0.7)
+    wood = tex_mat(bpy, "wood", "dark_wood", 1.5, (0.55, 0.45, 0.35))
+    gold = flat_mat(bpy, "gold", (0.62, 0.42, 0.16), metallic=1.0, rough=0.32)
+    cloth = flat_mat(bpy, "cloth_goldbrown", (0.16, 0.075, 0.02), rough=0.95)
+
+    box(bpy, "floor", -HALF_W - 1, HALF_W + 1, -1.5, END_Y + 1, -0.2, 0, floor)
+    for sx in (-1, 1):  # side walls
+        box(bpy, "side", sx * HALF_W, sx * (HALF_W + 0.8), -1.5, END_Y + 1, 0, WALL_H + 0.2, wall)
+    box(bpy, "back", -HALF_W - 1, HALF_W + 1, -1.6, -1.0, 0, 15, wall)
+    box(bpy, "end", -HALF_W - 1, HALF_W + 1, END_Y, END_Y + 0.8, 0, 15, wall)
+    for y0, y1 in PARTS:
+        wall_with_door(bpy, y0, y1, wall)
+    for y0, y1 in ROOMS:
+        vault(bpy, y0, y1, stone)
+        # columns + transverse ribs every 4 m
+        ys = [y for y in [y0 + 2 + 4 * i for i in range(10)] if y < y1 - 0.5]
+        for y in ys:
+            for sx in (-1, 1):
+                column(bpy, sx * (HALF_W - 0.4), y, stone, trim)
+            curve_from_pts(bpy, "rib", pointed_arch_pts(HALF_W - 0.4, WALL_H, 20), y, trim, bevel=0.22)
+        # wall-plate moulding
+        for sx in (-1, 1):
+            box(bpy, "cornice", sx * (HALF_W - 0.25), sx * HALF_W, y0, y1, WALL_H - 0.15, WALL_H + 0.15, trim)
+
+    # canvases between the columns
+    slots = []
+    for y0, y1 in ROOMS:
+        ys = [y for y in [y0 + 4 + 4 * i for i in range(10)] if y < y1 - 1]
+        for y in ys:
+            slots += [(-HALF_W + 0.02, y, +1), (HALF_W - 0.02, y, -1)]
+    for img, (x, y, f) in zip(canvases, slots):
+        framed_canvas(bpy, img, x, y, 2.7, 2.7, f, gold, wood)
+    framed_canvas(bpy, final, 0, END_Y - 0.02, 3.6, 6.2, 0, gold, wood)
+
+    # banners on alternate columns, statues at doorways, shields + hammer, cabinet + candles, lantern
+    for y0, y1 in ROOMS:
+        for i, y in enumerate([y for y in [y0 + 2 + 4 * i for i in range(10)] if y < y1 - 0.5]):
+            if i % 2 == 0:
+                for sx in (-1, 1):
+                    banner(bpy, sx * (HALF_W - 0.92), y, -sx, cloth, gold)
+    for y in (9.3, 26.3, 29.0):
+        for sx in (-1, 1):
+            import_model(bpy, "gothic_statue", (sx * 2.7, y, 0), math.pi if y < 28 else 0, target_size=2.4)
+    for y in (12.0, 28.6):
+        for sx in (-1, 1):
+            import_model(bpy, "kite_shield", (sx * 2.6, y - 0.62 if y < 28 else y + 0.62, 3.9), 0, target_size=1.1)
+    import_model(bpy, "GothicCabinet_01", (-HALF_W + 0.6, 38.6, 0), -math.pi / 2, target_size=2.0)
+    import_model(bpy, "brass_candleholders", (-HALF_W + 0.6, 38.6, 2.36), math.pi / 2, target_size=0.55, axis=2)
+    import_model(bpy, "Lantern_01", (1.6, 37.5, 0), 0, target_size=0.55)
+    import_model(bpy, "ornate_war_hammer", (HALF_W - 0.15, 37.2, 1.4), math.pi / 2, target_size=1.3)
+
+    # lighting: chandeliers (+ warm point lights), sconces on columns, key light on the final painting
+    for y, model in ((5.0, "lantern_chandelier_01"), (15.0, "lantern_chandelier_01"), (23.0, "lantern_chandelier_01"), (34.0, "lantern_chandelier_01")):
+        import_model(bpy, model, (0, y, 8.6), 0, target_size=1.9, axis=0, anchor="top")
+        bpy.ops.object.light_add(type="POINT", location=(0, y, 7.2))
+        L = bpy.context.active_object.data
+        L.energy, L.color, L.shadow_soft_size = 1300, (1.0, 0.66, 0.38), 0.6
+    for y0, y1 in ROOMS:
+        for y in [y for y in [y0 + 2 + 4 * i for i in range(10)] if y < y1 - 0.5]:
+            for sx in (-1, 1):
+                bpy.ops.object.light_add(type="POINT", location=(sx * (HALF_W - 1.0), y, 3.6))
+                L = bpy.context.active_object.data
+                L.energy, L.color, L.shadow_soft_size = 80, (1.0, 0.6, 0.3), 0.12
+                bpy.ops.mesh.primitive_uv_sphere_add(radius=0.07, location=(sx * (HALF_W - 1.0), y, 3.6))
+                bpy.context.active_object.data.materials.append(
+                    flat_mat(bpy, "flame", (1, 0.6, 0.2), emit=(1.0, 0.55, 0.18), emit_strength=25))
+    bpy.ops.object.light_add(type="SUN", rotation=(math.radians(35), math.radians(-20), 0))
+    moon = bpy.context.active_object.data
+    moon.energy, moon.color = 0.35, (0.55, 0.68, 1.0)
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.01, 0.014, 0.026, 1)
+    bpy.ops.object.light_add(type="AREA", location=(0, END_Y - 5.5, 7.0), rotation=(math.radians(-60), 0, 0))
+    k = bpy.context.active_object.data
+    k.energy, k.color, k.size = 1800, (1.0, 0.82, 0.55), 3.5
+
+
+# ------------------------------------------------------------------ camera (hand-authored path)
+def camera_path(seconds):
+    """(time, position, look-at), authored for 20 s and scaled to `seconds`."""
+    k = seconds / 20.0
+    P = [
+        (0.0, (0.0, -0.6, EYE), (-4.0, 6.0, EYE + 0.9)),       # entrance hall, glance at the left canvas
+        (2.4, (0.5, 2.5, EYE), (4.5, 5.0, EYE + 1.0)),         # swing right to the opposite canvas
+        (4.6, (0.0, 7.5, EYE), (0.0, 20.0, EYE + 1.4)),        # line up the first archway
+        (6.4, (0.0, 12.8, EYE), (-4.5, 16.0, EYE + 1.0)),      # into the gallery, look left
+        (8.6, (-0.4, 18.0, EYE), (4.5, 21.0, EYE + 1.0)),      # sweep right under the chandelier
+        (10.6, (0.3, 22.6, EYE), (-4.5, 24.5, EYE + 1.1)),     # and left again
+        (12.4, (0.0, 26.0, EYE), (0.0, 40.0, EYE + 1.6)),      # line up the second archway
+        (14.4, (0.0, 30.5, EYE + 0.2), (0.0, 40.0, 3.4)),      # final hall: the great painting
+        (18.0, (0.0, 36.4, 3.0), (0.0, 40.0, 3.6)),            # slow approach
+        (20.0, (0.0, 38.1, 3.6), (0.0, 40.0, 3.6)),            # the canvas fills the frame
+    ]
+    return [(t * k, p, l) for t, p, l in P]
+
+
+def smooth(t):
+    return t * t * (3 - 2 * t)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--canvases", nargs="+", required=True)
+    ap.add_argument("--final", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--seconds", type=float, default=20.0)
+    ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--start", type=int, default=1)
+    ap.add_argument("--end", type=int, default=0)
+    ap.add_argument("--size", default="720x1280")
+    ap.add_argument("--samples", type=int, default=32)
+    ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--save-blend", help="also save the built scene as a .blend file")
+    a = ap.parse_args()
+    import bpy
+    size = tuple(int(v) for v in a.size.split("x"))
+    build(bpy, [Path(c).resolve() for c in a.canvases], Path(a.final).resolve(), size, a.samples)
+    sc = bpy.context.scene
+    if a.threads:
+        sc.render.threads_mode, sc.render.threads = "FIXED", a.threads
+    n = int(round(a.seconds * a.fps))
+    sc.render.fps = a.fps
+    sc.frame_start, sc.frame_end = a.start, (a.end or n)
+    cam_data = bpy.data.cameras.new("cam")
+    cam_data.sensor_fit = "VERTICAL"
+    cam_data.angle_y = math.radians(62)
+    cam = bpy.data.objects.new("cam", cam_data)
+    sc.collection.objects.link(cam)
+    sc.camera = cam
+    target = bpy.data.objects.new("target", None)
+    sc.collection.objects.link(target)
+    con = cam.constraints.new("TRACK_TO")
+    con.target, con.track_axis, con.up_axis = target, "TRACK_NEGATIVE_Z", "UP_Y"
+    path = camera_path(a.seconds)
+    for f in range(1, n + 1):
+        t = (f - 1) / a.fps
+        i = max(j for j in range(len(path)) if path[j][0] <= t)
+        i = min(i, len(path) - 2)
+        t0, p0, l0 = path[i]
+        t1, p1, l1 = path[i + 1]
+        u = smooth(min(1.0, max(0.0, (t - t0) / (t1 - t0))))
+        cam.location = tuple(p0[c] + (p1[c] - p0[c]) * u for c in range(3))
+        target.location = tuple(l0[c] + (l1[c] - l0[c]) * u for c in range(3))
+        cam.keyframe_insert("location", frame=f)
+        target.keyframe_insert("location", frame=f)
+    if a.save_blend:
+        bpy.ops.wm.save_as_mainfile(filepath=str(Path(a.save_blend).resolve()))
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    sc.render.image_settings.file_format = "PNG"
+    sc.render.filepath = str(out.resolve() / "f_")
+    bpy.ops.render.render(animation=True)
+
+
+if __name__ == "__main__":
+    main()
