@@ -109,12 +109,73 @@ def image_plane(bpy, name, W, H, z):
     return obj
 
 
+def word_sprite(word, height_px, rgb):
+    """Big bold word with a stacked 'extrusion' (darker copies offset down-right) so it reads as 3D."""
+    from PIL import Image, ImageDraw, ImageFont
+    f = ImageFont.truetype(FONT, int(height_px))
+    l, t, r, b = f.getbbox(word)
+    depth = max(3, int(height_px * 0.06))
+    W, H = r - l + depth + 8, b - t + depth + 8
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    dark = tuple(int(c * 0.35) for c in rgb)
+    for i in range(depth, 0, -1):
+        d.text((4 - l + i, 4 - t + i), word, font=f, fill=(*dark, 255))
+    d.text((4 - l, 4 - t), word, font=f, fill=(*rgb, 255))
+    return np.array(img)
+
+
+def compose_word(tmp, n, word, rgb, move):
+    """bg + word + character, per frame. Word placed so the character hides ~10-30 % of it."""
+    import cv2
+    first = cv2.imread(str(tmp / "sub_0001.png"), cv2.IMREAD_UNCHANGED)
+    Hh, Ww = first.shape[:2]
+    # the character grows/moves during the shot: judge placement on first, middle and last frames together
+    alphas = [cv2.imread(str(tmp / f"sub_{i:04d}.png"), cv2.IMREAD_UNCHANGED)[..., 3].astype(np.float32) / 255
+              for i in sorted({1, max(1, n // 2), n})]
+    word = word.upper()
+    best = None
+    for frac in (0.88, 0.75, 0.62, 0.5):                      # word width as a fraction of the frame
+        spr = word_sprite(word, 100, rgb)
+        sc = frac * Ww / spr.shape[1]
+        h = int(spr.shape[0] * sc)
+        for cy in np.linspace(max(h * 0.6, Hh * 0.12), Hh - max(h * 0.6, Hh * 0.18), 48):  # clear of TikTok UI
+            y0, x0 = int(cy - h / 2), int((Ww - frac * Ww) / 2)
+            occs = [float((al[max(0, y0):y0 + h, x0:x0 + int(frac * Ww)] > 0.5).mean()) for al in alphas]
+            occ = max(occs)
+            # prefer ~20 % hidden, bigger words, and the upper half (like titles in the reference reel)
+            score = -abs(occ - 0.2) * 4 - (0.88 - frac) * 1.5 - 0.6 * (cy / Hh) - (10 if occ > 0.4 else 0)
+            if best is None or score > best[0]:
+                best = (score, frac, cy, occ)
+    _, frac, cy, occ = best
+    print(f"word '{word}': {occ:.0%} hidden behind the character, width {frac:.0%} of frame")
+    base = word_sprite(word, int(Hh * 0.2), rgb)
+    for f in range(1, n + 1):
+        t = (f - 1) / max(1, n - 1)
+        grow = {"push": 1 + 0.12 * t, "pull": 1.12 - 0.12 * t}.get(move, 1.0)
+        w_px = int(frac * Ww * grow)
+        spr = cv2.resize(base, (w_px, int(base.shape[0] * w_px / base.shape[1])), interpolation=cv2.INTER_AREA)
+        bgf = cv2.imread(str(tmp / f"bg_{f:04d}.png")).astype(np.float32)
+        x0, y0 = (Ww - spr.shape[1]) // 2, int(cy - spr.shape[0] / 2)
+        ys, xs = max(0, y0), max(0, x0)
+        ye, xe = min(Hh, y0 + spr.shape[0]), min(Ww, x0 + spr.shape[1])
+        if ye > ys and xe > xs:
+            sp = spr[ys - y0:ye - y0, xs - x0:xe - x0].astype(np.float32)
+            a = sp[..., 3:4] / 255
+            bgf[ys:ye, xs:xe] = bgf[ys:ye, xs:xe] * (1 - a) + sp[..., 2::-1] * a
+        sub = cv2.imread(str(tmp / f"sub_{f:04d}.png"), cv2.IMREAD_UNCHANGED).astype(np.float32)
+        a = sub[..., 3:4] / 255
+        out = bgf * (1 - a) + sub[..., :3] * a
+        cv2.imwrite(str(tmp / f"f_{f:04d}.png"), np.clip(out, 0, 255).astype(np.uint8))
+
+
 def ease(t):
     return t * t * (3 - 2 * t)
 
 
 def render_shot(layers, out, seconds, move="push", word=None, word_color=(1.0, 0.55, 0.12), size=(1080, 1920),
-                fps=30, samples=10, threads=0, strength=1.0, seed=0):
+                fps=30, samples=10, threads=0, strength=1.0, seed=0, word_width=0.74, word_mode="screen",
+                word_color_rgb=(255, 150, 40)):
     import bpy  # imported here so --help works without Blender
     import cv2
     layers = Path(layers)
@@ -159,7 +220,7 @@ def render_shot(layers, out, seconds, move="push", word=None, word_color=(1.0, 0
         k = (cz - zs) / cz
         sub = image_plane(bpy, "subject", W * k * sub_scale, H * k * sub_scale, zs)
         sub.data.materials.append(emission_material(bpy, "subject", layers / "subject.png", use_alpha=True))
-    if word:
+    if word and word_mode == "3d":
         zw = (zs + float(np.median(depth)) * dz) / 2  # between background and character
         curve = bpy.data.curves.new("word", type="FONT")
         curve.body = word.upper()
@@ -170,25 +231,46 @@ def render_shot(layers, out, seconds, move="push", word=None, word_color=(1.0, 0
         txt = bpy.data.objects.new("word", curve)
         sc.collection.objects.link(txt)
         bpy.context.view_layer.update()
-        vis_w = 2 * (cz - zw) * math.tan(fov / 2) * aspect
+        z_near = {"push": cz - 1.1 * strength, "pull": cz - 1.1 * strength,
+                  "drift": cz - 0.35 * strength, "rise": cz - 0.8 * strength}[move]
+        vis_w = 2 * (z_near - zw) * math.tan(fov / 2) * aspect  # fit the closest camera position
         dims = txt.dimensions
-        s = 0.74 * vis_w / max(dims.x, 1e-3)
+        s = word_width * vis_w / max(dims.x, 1e-3)
         txt.scale = (s, s, s)
-        kx = (cz - zw) / cz
-        # put the word in the headroom so its lower part tucks behind the character's head
-        # (the signature "text behind the subject" look): find the subject's top edge inside the frame
-        x_frame = float(np.clip(cx_img, -W / 2 + vis_h0 * aspect / 2, W / 2 - vis_h0 * aspect / 2))
-        c0 = int(((x_frame - vis_h0 * aspect / 2) / W + 0.5) * mask.shape[1])
-        c1 = int(((x_frame + vis_h0 * aspect / 2) / W + 0.5) * mask.shape[1])
+        # --- placement in camera space (start camera at x0c, y0c, cz looking down -z)
+        half_w0 = vis_h0 * aspect / 2
+        lo_x, hi_x = -W / 2 + half_w0 * 1.1, W / 2 - half_w0 * 1.1
+        x0c = float(np.clip(cx_img, lo_x, hi_x)) if hi_x > lo_x else 0.0
+        y0c = float(np.clip(cy_img * 0.3, -H * 0.05, H * 0.05))
+        c0 = int(((x0c - half_w0) / W + 0.5) * mask.shape[1])
+        c1 = int(((x0c + half_w0) / W + 0.5) * mask.shape[1])
         rows = np.nonzero((mask[:, max(0, c0):max(c0 + 1, c1)] > 0.5).any(axis=1))[0]
-        top_v = rows.min() / mask.shape[0] if len(rows) else 0.5      # 0 = image top
-        text_h = dims.y * s
-        y_top_world = (0.5 - top_v) * H
-        ty = y_top_world + text_h * 0.18                              # ~30 % of the letters hidden behind the head
-        ty = min(ty, vis_h0 / 2 - text_h * 0.55)                      # keep it on screen
-        if info["subject_cover"] <= 0.003:
-            ty = H * 0.15
-        txt.location = (x_frame * kx, ty * kx, zw)
+        top_v = rows.min() / mask.shape[0] if (len(rows) and info["subject_cover"] > 0.003) else 0.35
+        Y_top = (0.5 - top_v) * H                                   # head top on the background plane
+        k = (cz - zw) / cz
+        y_head = y0c + (Y_top - y0c) * k                            # ...projected to the word's depth
+        # search height + size so the subject hides ~10-30 % of the letters and the word stays on screen
+        frame_half = (z_near - zw) * math.tan(fov / 2)              # visible half-height at the closest camera
+        small = cv2.resize((mask > 0.5).astype(np.float32), (200, max(8, int(200 * mask.shape[0] / mask.shape[1]))))
+        best = None
+        for shrink in (1.0, 0.85, 0.7, 0.55):
+            tw, th = dims.x * s * shrink, dims.y * s * shrink
+            for ty_try in np.linspace(y0c - frame_half + 0.6 * th, y0c + frame_half - 0.6 * th, 40):
+                # word bbox -> background-plane coords (seen from the start camera) -> mask pixels
+                bx0, bx1 = (x0c - tw / 2 - x0c) / k + x0c, (x0c + tw / 2 - x0c) / k + x0c
+                by0, by1 = (ty_try - th / 2 - y0c) / k + y0c, (ty_try + th / 2 - y0c) / k + y0c
+                u0, u1 = int((bx0 / W + 0.5) * small.shape[1]), int((bx1 / W + 0.5) * small.shape[1])
+                v0, v1 = int((0.5 - by1 / H) * small.shape[0]), int((0.5 - by0 / H) * small.shape[0])
+                patch = small[max(0, v0):max(v0 + 1, v1), max(0, u0):max(u0 + 1, u1)]
+                occ = float(patch.mean()) if patch.size else 0.0
+                score = -abs(occ - 0.2) * 3 - (1 - shrink) - (0 if occ <= 0.35 else 5)
+                if best is None or score > best[0]:
+                    best = (score, ty_try, shrink, occ)
+        _, ty, shrink, occ = best
+        s *= shrink
+        txt.scale = (s, s, s)
+        print(f"word '{word}': {occ:.0%} of letters behind the subject, size x{shrink}")
+        txt.location = (x0c, ty, zw)
         txt.data.materials.append(emission_material(bpy, "gold", color=word_color, strength=1.15, shade_sides=True))
 
     cam_data = bpy.data.cameras.new("cam")
@@ -223,8 +305,22 @@ def render_shot(layers, out, seconds, move="push", word=None, word_color=(1.0, 0
 
     tmp = Path(tempfile.mkdtemp(prefix="bshot_"))
     sc.render.image_settings.file_format = "PNG"
-    sc.render.filepath = str(tmp / "f_")
-    bpy.ops.render.render(animation=True)
+    subj = bpy.data.objects.get("subject")
+    if word and word_mode == "screen" and subj is not None:
+        # pass 1: scene without the character; pass 2: character alone on transparent
+        subj.hide_render = True
+        sc.render.filepath = str(tmp / "bg_")
+        bpy.ops.render.render(animation=True)
+        subj.hide_render = False
+        bg.hide_render = True
+        sc.render.film_transparent = True
+        sc.render.image_settings.color_mode = "RGBA"
+        sc.render.filepath = str(tmp / "sub_")
+        bpy.ops.render.render(animation=True)
+        compose_word(tmp, n, word, word_color_rgb, move)
+    else:
+        sc.render.filepath = str(tmp / "f_")
+        bpy.ops.render.render(animation=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", str(fps), "-i", str(tmp / "f_%04d.png"),
                     "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", str(out)], check=True)
     shutil.rmtree(tmp, ignore_errors=True)
@@ -250,7 +346,8 @@ def main():
         size = tuple(int(x) for x in job.get("size", a.size).split("x"))
         render_shot(job["layers"], job["out"], job["seconds"], job.get("move", "push"), job.get("word"),
                     size=size, fps=job.get("fps", a.fps), samples=job.get("samples", a.samples),
-                    threads=job.get("threads", a.threads), strength=job.get("strength", 1.0), seed=job.get("seed", 0))
+                    threads=job.get("threads", a.threads), strength=job.get("strength", 1.0), seed=job.get("seed", 0),
+                    word_width=job.get("word_width", 0.74), word_mode=job.get("word_mode", "screen"))
     else:
         render_shot(a.layers, a.out, a.seconds, a.move, a.word, size=tuple(int(x) for x in a.size.split("x")),
                     fps=a.fps, samples=a.samples, threads=a.threads, strength=a.strength, seed=a.seed)

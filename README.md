@@ -65,6 +65,16 @@ python getmusic.py search epic               # ~8,800 public-domain tracks, no c
 - **Lyrics as beats.** `--lyric-captions` pops words in one at a time, with each fresh word gold and `--lyric-keywords` staying gold. The ramp line is drawn bigger.
 - **No audio needed.** `--grid BPM,PHASE` builds the cuts from a known beat grid, and `none` as the song renders silently, so you can add the licensed song inside TikTok or Instagram.
 
+## 3D mode (camera moves through the picture)
+```
+python layers.py still.jpg layers/                 # depth map + character cut-out + background with the character painted out
+python blender_shot.py layers/ shot.mp4 --seconds 2 --move push --word MEDUSA
+```
+- `layers.py` uses **Depth Anything V2 Small** for depth and **rembg isnet-anime** for the character cut-out, falling back to depth when the anime model finds nothing. Both are local ONNX models in `models/` (not committed).
+- `blender_shot.py` builds a real **Blender** scene: the background is a depth-displaced surface, the character is a layer in front, and the camera does a `push` / `pull` / `drift` / `rise` move (Cycles, CPU).
+- **Word behind the character:** Blender renders the background and the character as separate passes, then the word is composited *between* them at the height where the character hides about 10–30% of the letters, judged across the whole shot. The 3D look comes from a stacked extrusion.
+- Put the rendered clips into a shot plan (`--plan-in`), and `beatedit` adds the beat effects around them.
+
 ## Lyric-matched shots and plan review
 ```
 python beatedit.py song.wav images/ --lyrics song.lrc --tags tags.json --plan-out plan.json   # review the plan
