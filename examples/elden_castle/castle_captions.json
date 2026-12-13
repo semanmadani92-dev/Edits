@@ -1,0 +1,34 @@
+{
+ "_about": "Gothic castle walk-through: voices are short game clips fetched by getvoices.py into examples/elden_ring/voices/ (not committed). 'Foul Tarnished' is Margit's line (Morgott's disguise).",
+ "highlight": [
+  "Tarnished"
+ ],
+ "duck": 0.3,
+ "captions": [
+  {
+   "start": 2.5,
+   "end": 2.6,
+   "text": " ",
+   "plain": true,
+   "audio": "../elden_ring/voices/varre.wav",
+   "gain": 1.0
+  },
+  {
+   "start": 9.5,
+   "end": 9.6,
+   "text": " ",
+   "plain": true,
+   "audio": "../elden_ring/voices/morgott.wav",
+   "gain": 1.0
+  },
+  {
+   "start": 16.3,
+   "end": 18.9,
+   "title": "FOUL TARNISHED",
+   "y": 0.3,
+   "audio": "../elden_ring/voices/margit.wav",
+   "audio_at": 16.45,
+   "gain": 1.1
+  }
+ ]
+}
