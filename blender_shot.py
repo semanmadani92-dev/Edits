@@ -175,7 +175,7 @@ def ease(t):
 
 def render_shot(layers, out, seconds, move="push", word=None, word_color=(1.0, 0.55, 0.12), size=(1080, 1920),
                 fps=30, samples=10, threads=0, strength=1.0, seed=0, word_width=0.74, word_mode="screen",
-                word_color_rgb=(255, 150, 40)):
+                word_color_rgb=(255, 150, 40), zoom=1.0):
     import bpy  # imported here so --help works without Blender
     import cv2
     layers = Path(layers)
@@ -209,7 +209,7 @@ def render_shot(layers, out, seconds, move="push", word=None, word_color=(1.0, 0
     # camera geometry: vertical frame that fits the image height at the background
     aspect = size[0] / size[1]
     cz = 4.0
-    vis_h0 = H * 0.9
+    vis_h0 = H * 0.9 / zoom  # zoom > 1 starts tighter on the image
     fov = 2 * math.atan(vis_h0 / 2 / cz)
     zs = dz * min(0.95, info["subject_depth"] + 0.25) + 0.35 * strength  # subject layer, in front of its own depth
     sub_scale = 1.0  # placed so it lines up exactly from the start camera z
@@ -340,6 +340,7 @@ def main():
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--strength", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--zoom", type=float, default=1.0, help="start framing tighter than full image height")
     a = ap.parse_args()
     if a.layers.endswith(".json"):
         job = json.loads(Path(a.layers).read_text())
@@ -347,10 +348,10 @@ def main():
         render_shot(job["layers"], job["out"], job["seconds"], job.get("move", "push"), job.get("word"),
                     size=size, fps=job.get("fps", a.fps), samples=job.get("samples", a.samples),
                     threads=job.get("threads", a.threads), strength=job.get("strength", 1.0), seed=job.get("seed", 0),
-                    word_width=job.get("word_width", 0.74), word_mode=job.get("word_mode", "screen"))
+                    word_width=job.get("word_width", 0.74), word_mode=job.get("word_mode", "screen"), zoom=job.get("zoom", 1.0))
     else:
         render_shot(a.layers, a.out, a.seconds, a.move, a.word, size=tuple(int(x) for x in a.size.split("x")),
-                    fps=a.fps, samples=a.samples, threads=a.threads, strength=a.strength, seed=a.seed)
+                    fps=a.fps, samples=a.samples, threads=a.threads, strength=a.strength, seed=a.seed, zoom=a.zoom)
 
 
 if __name__ == "__main__":
