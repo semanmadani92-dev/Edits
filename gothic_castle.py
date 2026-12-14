@@ -98,6 +98,70 @@ def image_mat(bpy, name, image, emit_strength=0.6):
     return mat
 
 
+def reveal_words(bpy, mat, words_image, t0, fps, dur=1.0):
+    """Burn a second image (the painting with words, see paint_words.py) into `mat`:
+    a noisy dissolve from t0 to t0 + dur with a faint ember edge."""
+    nt = mat.node_tree
+    b = nt.nodes["Principled BSDF"]
+    base = next(n for n in nt.nodes if n.type == "TEX_IMAGE")
+    words = nt.nodes.new("ShaderNodeTexImage")
+    words.image = bpy.data.images.load(str(words_image))
+    uv = nt.nodes.new("ShaderNodeTexCoord")
+    noise = nt.nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = 9.0
+    noise.inputs["Detail"].default_value = 6.0
+    nt.links.new(uv.outputs["UV"], noise.inputs["Vector"])
+    prog = nt.nodes.new("ShaderNodeValue")
+    sub = nt.nodes.new("ShaderNodeMath")
+    sub.operation = "SUBTRACT"
+    nt.links.new(prog.outputs[0], sub.inputs[0])
+    nt.links.new(noise.outputs["Factor"], sub.inputs[1])
+    fac = nt.nodes.new("ShaderNodeMath")
+    fac.operation, fac.use_clamp = "MULTIPLY", True
+    fac.inputs[1].default_value = 7.0
+    nt.links.new(sub.outputs[0], fac.inputs[0])
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    nt.links.new(fac.outputs[0], mix.inputs[0])
+    nt.links.new(base.outputs["Color"], mix.inputs[6])
+    nt.links.new(words.outputs["Color"], mix.inputs[7])
+    # ember edge: f * (1 - f), only where the words differ from the plain painting
+    inv = nt.nodes.new("ShaderNodeMath")
+    inv.operation = "SUBTRACT"
+    inv.inputs[0].default_value = 1.0
+    nt.links.new(fac.outputs[0], inv.inputs[1])
+    edge = nt.nodes.new("ShaderNodeMath")
+    edge.operation = "MULTIPLY"
+    nt.links.new(fac.outputs[0], edge.inputs[0])
+    nt.links.new(inv.outputs[0], edge.inputs[1])
+    diff = nt.nodes.new("ShaderNodeMix")
+    diff.data_type, diff.blend_type = "RGBA", "DIFFERENCE"
+    diff.inputs[0].default_value = 1.0
+    nt.links.new(base.outputs["Color"], diff.inputs[6])
+    nt.links.new(words.outputs["Color"], diff.inputs[7])
+    bw = nt.nodes.new("ShaderNodeRGBToBW")
+    nt.links.new(diff.outputs[2], bw.inputs[0])
+    glow = nt.nodes.new("ShaderNodeMath")
+    glow.operation, glow.use_clamp = "MULTIPLY", True
+    nt.links.new(edge.outputs[0], glow.inputs[0])
+    nt.links.new(bw.outputs[0], glow.inputs[1])
+    glow2 = nt.nodes.new("ShaderNodeMath")
+    glow2.operation, glow2.use_clamp = "MULTIPLY", True
+    glow2.inputs[1].default_value = 12.0
+    nt.links.new(glow.outputs[0], glow2.inputs[0])
+    ember = nt.nodes.new("ShaderNodeMix")
+    ember.data_type, ember.blend_type = "RGBA", "ADD"
+    nt.links.new(glow2.outputs[0], ember.inputs[0])
+    nt.links.new(mix.outputs[2], ember.inputs[6])
+    ember.inputs[7].default_value = (1.0, 0.45, 0.12, 1.0)
+    nt.links.new(mix.outputs[2], b.inputs["Base Color"])
+    nt.links.new(ember.outputs[2], b.inputs["Emission Color"])
+    sock = prog.outputs[0]
+    for t, v in ((t0, -0.15), (t0 + dur, 1.15)):
+        sock.default_value = v
+        sock.keyframe_insert("default_value", frame=int(round(t * fps)) + 1)
+
+
 # ------------------------------------------------------------------ geometry helpers
 def box(bpy, name, x0, x1, y0, y1, z0, z1, mat):
     bpy.ops.mesh.primitive_cube_add(size=1, location=((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
@@ -241,12 +305,30 @@ def framed_canvas(bpy, image, x, y, z, width, facing, gold, wood):
     for o in pieces:
         off = o.get("off", 0.07)
         if facing == 0:
-            o.rotation_euler = (math.radians(90), 0, math.radians(180))
+            o.rotation_euler = (math.radians(90), 0, 0)          # front (+z of the plane) faces -y
             o.location = (x, y - off, z)
         else:
-            o.rotation_euler = (math.radians(90), 0, math.radians(-90 if facing > 0 else 90))
+            o.rotation_euler = (math.radians(90), 0, math.radians(90 if facing > 0 else -90))
             o.location = (x + facing * off, y, z)
     return pic
+
+
+FEATURED = (2, 7, 8)   # canvas slots the "tour" camera holds on (one per voice line)
+
+
+def picture_light(bpy, x, y, z_top, facing, energy):
+    """Warm gallery lamp above a side-wall canvas, aimed at its centre."""
+    import mathutils
+    lx = x + facing * 1.4
+    bpy.ops.object.light_add(type="AREA", location=(lx, y, z_top + 0.9))
+    L = bpy.context.active_object
+    L.data.shape, L.data.size, L.data.size_y = "RECTANGLE", 2.4, 0.2   # long side along the wall
+    L.data.energy, L.data.color = energy, (1.0, 0.78, 0.52)
+    d = mathutils.Vector((x, y, z_top - 0.8)) - L.location
+    L.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
+    L.data.spread = math.radians(28)   # keep the beam on the canvas, not the stones
+    L.data.use_shadow = False
+    return L
 
 
 def banner(bpy, x, y, facing, cloth, trim):
@@ -326,8 +408,11 @@ def build(bpy, canvases, final, size, samples):
         ys = [y for y in [y0 + 4 + 4 * i for i in range(10)] if y < y1 - 1]
         for y in ys:
             slots += [(-HALF_W + 0.02, y, +1), (HALF_W - 0.02, y, -1)]
-    for img, (x, y, f) in zip(canvases, slots):
-        framed_canvas(bpy, img, x, y, 2.7, 2.7, f, gold, wood)
+    for k, (img, (x, y, f)) in enumerate(zip(canvases, slots)):
+        pic = framed_canvas(bpy, img, x, y, 2.7, 2.7, f, gold, wood)
+        if k in FEATURED:   # the paintings the voices talk over glow a little more
+            pic.active_material.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 0.75
+        picture_light(bpy, x, y, 2.7 + pic.scale[1] / 2, f, 70 if k in FEATURED else 30)
     framed_canvas(bpy, final, 0, END_Y - 0.02, 3.6, 6.2, 0, gold, wood)
 
     # banners on alternate columns, statues at doorways, shields + hammer, cabinet + candles, lantern
@@ -372,10 +457,10 @@ def build(bpy, canvases, final, size, samples):
 
 
 # ------------------------------------------------------------------ camera (hand-authored path)
-def camera_path(seconds):
-    """(time, position, look-at), authored for 20 s and scaled to `seconds`."""
-    k = seconds / 20.0
-    P = [
+# camera paths: (time, position, look-at), authored for PATH_SECONDS and scaled to --seconds
+PATHS = {
+    # original 20 s walk: quick glances left/right at the canvases
+    "walk": [
         (0.0, (0.0, -0.6, EYE), (-4.0, 6.0, EYE + 0.9)),       # entrance hall, glance at the left canvas
         (2.4, (0.5, 2.5, EYE), (4.5, 5.0, EYE + 1.0)),         # swing right to the opposite canvas
         (4.6, (0.0, 7.5, EYE), (0.0, 20.0, EYE + 1.4)),        # line up the first archway
@@ -386,7 +471,29 @@ def camera_path(seconds):
         (14.4, (0.0, 30.5, EYE + 0.2), (0.0, 40.0, 3.4)),      # final hall: the great painting
         (18.0, (0.0, 36.4, 3.0), (0.0, 40.0, 3.6)),            # slow approach
         (20.0, (0.0, 38.1, 3.6), (0.0, 40.0, 3.6)),            # the canvas fills the frame
-    ]
+    ],
+    # 26 s tour: the camera tracks one painting through each voice line
+    # (slot 2 = left wall y 8, slot 7 = right wall y 19, slot 8 = left wall y 23)
+    "tour": [
+        (0.0, (0.8, -0.8, EYE), (-4.5, 8.0, 2.9)),             # entrance: painting in slot 2 ...
+        (5.8, (0.9, 4.6, EYE), (-4.5, 8.0, 2.75)),             # ... tracked while dollying in (voice 1)
+        (7.6, (0.0, 10.0, EYE), (0.0, 22.0, 3.0)),             # through the first archway
+        (8.8, (-0.4, 13.0, EYE), (4.5, 19.0, 2.85)),           # turn to slot 7 ...
+        (13.8, (-1.0, 16.8, EYE), (4.5, 19.0, 2.75)),          # ... tracked (voice 2)
+        (14.8, (-0.2, 19.2, EYE), (-4.5, 23.0, 2.85)),         # turn to slot 8 ...
+        (18.2, (0.9, 21.4, EYE), (-4.5, 23.0, 2.75)),          # ... tracked (voice 3)
+        (19.8, (0.0, 26.0, EYE), (0.0, 40.0, EYE + 1.6)),      # second archway
+        (21.6, (0.0, 30.5, EYE + 0.2), (0.0, 40.0, 3.4)),      # final hall: the great painting
+        (24.0, (0.0, 36.4, 3.0), (0.0, 40.0, 3.6)),            # slow approach (title + voice 4)
+        (26.0, (0.0, 38.1, 3.6), (0.0, 40.0, 3.6)),            # the canvas fills the frame
+    ],
+}
+
+
+def camera_path(seconds, name="walk"):
+    """(time, position, look-at) for path `name`, scaled to `seconds`."""
+    P = PATHS[name]
+    k = seconds / P[-1][0]
     return [(t * k, p, l) for t, p, l in P]
 
 
@@ -399,9 +506,13 @@ def main():
     ap.add_argument("--canvases", nargs="+", required=True)
     ap.add_argument("--final", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--seconds", type=float, default=20.0)
+    ap.add_argument("--final-words", help="the final painting with words on it (paint_words.py), burned in at --words-at")
+    ap.add_argument("--words-at", type=float, default=22.0, help="seconds (in --seconds time) when the words appear")
+    ap.add_argument("--path", choices=sorted(PATHS), default="tour")
+    ap.add_argument("--seconds", type=float, help="default: the path's authored length")
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--start", type=int, default=1)
+    ap.add_argument("--step", type=int, default=1, help="render every Nth frame (previews)")
     ap.add_argument("--end", type=int, default=0)
     ap.add_argument("--size", default="720x1280")
     ap.add_argument("--samples", type=int, default=32)
@@ -409,15 +520,19 @@ def main():
     ap.add_argument("--save-blend", help="also save the built scene as a .blend file")
     ap.add_argument("--resume", action="store_true", help="skip frames already in --out (restartable renders)")
     a = ap.parse_args()
+    a.seconds = a.seconds or PATHS[a.path][-1][0]
     import bpy
     size = tuple(int(v) for v in a.size.split("x"))
     build(bpy, [Path(c).resolve() for c in a.canvases], Path(a.final).resolve(), size, a.samples)
     sc = bpy.context.scene
+    if a.final_words:
+        reveal_words(bpy, bpy.data.materials[f"canvas_{Path(a.final).resolve().stem}"], Path(a.final_words).resolve(),
+                     a.words_at, a.fps)
     if a.threads:
         sc.render.threads_mode, sc.render.threads = "FIXED", a.threads
     n = int(round(a.seconds * a.fps))
     sc.render.fps = a.fps
-    sc.frame_start, sc.frame_end = a.start, (a.end or n)
+    sc.frame_start, sc.frame_end, sc.frame_step = a.start, (a.end or n), a.step
     cam_data = bpy.data.cameras.new("cam")
     cam_data.sensor_fit = "VERTICAL"
     cam_data.angle_y = math.radians(62)
@@ -428,7 +543,7 @@ def main():
     sc.collection.objects.link(target)
     con = cam.constraints.new("TRACK_TO")
     con.target, con.track_axis, con.up_axis = target, "TRACK_NEGATIVE_Z", "UP_Y"
-    path = camera_path(a.seconds)
+    path = camera_path(a.seconds, a.path)
     for f in range(1, n + 1):
         t = (f - 1) / a.fps
         i = max(j for j in range(len(path)) if path[j][0] <= t)

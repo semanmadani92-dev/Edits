@@ -1,34 +1,45 @@
 {
- "_about": "Gothic castle walk-through: voices are short game clips fetched by getvoices.py into examples/elden_ring/voices/ (not committed). 'Foul Tarnished' is Margit's line (Morgott's disguise).",
+ "_about": "Gothic castle tour (gothic_castle.py --path tour, 26 s): each voice plays while the camera holds on a painting of that character's place. 'FOUL TARNISHED' is not a screen title: it is painted into the final painting's terrain (paint_words.py) and burns in at 22.0 s (--words-at). Voices are game clips fetched by getvoices.py into examples/elden_ring/voices/ (not committed). 'Foul Tarnished' is Margit's line (Morgott's disguise).",
  "highlight": [
   "Tarnished"
  ],
  "duck": 0.3,
  "captions": [
   {
-   "start": 2.5,
-   "end": 2.6,
+   "end": 0.7,
    "text": " ",
    "plain": true,
+   "gain": 1.0,
+   "start": 0.6,
    "audio": "../elden_ring/voices/varre.wav",
-   "gain": 1.0
+   "_painting": "slot 2: the Elden Ring sigil field"
   },
   {
-   "start": 9.5,
-   "end": 9.6,
+   "end": 8.9,
    "text": " ",
    "plain": true,
-   "audio": "../elden_ring/voices/morgott.wav",
-   "gain": 1.0
+   "gain": 1.0,
+   "start": 8.8,
+   "audio": "../elden_ring/voices/godrick.wav",
+   "_painting": "slot 7: Stormveil Castle"
   },
   {
-   "start": 16.3,
-   "end": 18.9,
-   "title": "FOUL TARNISHED",
-   "y": 0.3,
+   "end": 14.9,
+   "text": " ",
+   "plain": true,
+   "gain": 1.0,
+   "start": 14.8,
+   "audio": "../elden_ring/voices/morgott.wav",
+   "_painting": "slot 8: Leyndell, Royal Capital"
+  },
+  {
+   "end": 22.25,
+   "text": " ",
+   "plain": true,
+   "gain": 1.1,
+   "start": 22.15,
    "audio": "../elden_ring/voices/margit.wav",
-   "audio_at": 16.45,
-   "gain": 1.1
+   "_painting": "final: words burn into the terrain"
   }
  ]
 }
