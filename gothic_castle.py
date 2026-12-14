@@ -520,7 +520,23 @@ def sample(keys, t):
     u = 1.0 if raw >= 1 else 0.0 if (b.get("cut") or raw <= 0) else EASES[a.get("ease", "smooth")](raw)
     lerp = lambda p, q: tuple(p[c] + (q[c] - p[c]) * u for c in range(3))
     mix = lambda f, d: a.get(f, d) + (b.get(f, d) - a.get(f, d)) * u
-    return lerp(a["pos"], b["pos"]), lerp(a["look"], b["look"]), mix("fov", DEFAULT_FOV), mix("roll", 0.0)
+    pos = lerp(a["pos"], b["pos"])
+    if all(abs(x - y) < 1e-6 for x, y in zip(a["look"], b["look"])):   # tracking one target
+        look = tuple(map(float, a["look"]))
+    else:   # turn the head at an even angular pace instead of sliding the target across the room
+        (y0, p0, d0), (y1, p1, d1) = look_angles(a["pos"], a["look"]), look_angles(b["pos"], b["look"])
+        dy = (y1 - y0 + math.pi) % (2 * math.pi) - math.pi
+        yaw, pitch, dist = y0 + dy * u, p0 + (p1 - p0) * u, d0 + (d1 - d0) * u
+        look = (pos[0] + math.sin(yaw) * math.cos(pitch) * dist, pos[1] + math.cos(yaw) * math.cos(pitch) * dist,
+                pos[2] + math.sin(pitch) * dist)
+    return pos, look, mix("fov", DEFAULT_FOV), mix("roll", 0.0)
+
+
+def look_angles(pos, look):
+    """(yaw from +y toward +x, pitch, distance) of the view direction."""
+    dx, dy, dz = (look[c] - pos[c] for c in range(3))
+    h = math.hypot(dx, dy)
+    return math.atan2(dx, dy), math.atan2(dz, h), math.hypot(h, dz)
 
 
 def smooth(t):
