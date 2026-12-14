@@ -731,25 +731,60 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
     n3 = _Noise3(rng, freq=0.07, n=7)
     n3b = _Noise3(rng, freq=0.21, n=5)
 
-    def env(p):
+    def env_big(p):
+        """overall umbrella: > 0 inside, ~1 at the lobe centres"""
         best = -9.0
         for cx, cy, cz, rx, ry, ru, rd in lobes:
             dz = p.z - cz
             rz = ru if dz > 0 else rd
             d2 = ((p.x - cx) / rx) ** 2 + ((p.y - cy) / ry) ** 2 + (dz / rz) ** 2
             best = max(best, 1.0 - d2)
-        return best + 0.3 * n3(p.x, p.y, p.z) + 0.12 * n3b(p.x, p.y, p.z)
+        return best + 0.3 * n3(p.x, p.y, p.z)
+
+    lo = Vector((B.x - 64, B.y - 28, B.z + 48))
+    hi = Vector((B.x + 49, B.y + 28, B.z + 97))
+
+    def rnd_box():
+        return Vector((rng.uniform(lo.x, hi.x), rng.uniform(lo.y, hi.y), rng.uniform(lo.z, hi.z)))
+
+    # foliage "puffs": flattened cloud-like pads, mostly in the outer shell of the umbrella, so the crown
+    # reads as layered masses of light with gaps, a hollow, branch-filled interior and a bumpy outline
+    puffs = []
+    tries = 0
+    while len(puffs) < 120 and tries < 50000:
+        tries += 1
+        p = rnd_box()
+        eb = env_big(p)
+        if eb < -0.05 or (eb > 0.5 and rng.random() < 0.75):
+            continue
+        rh = rng.uniform(5.0, 10.0) * (0.85 + 0.35 * _sm(0.0, 0.6, eb))
+        puffs.append((p, rh, rh * rng.uniform(0.45, 0.7), eb))
+    kdp = KDTree(len(puffs))
+    for i, pf in enumerate(puffs):
+        kdp.insert(pf[0], i)
+    kdp.balance()
+    RQ = max(pf[1] for pf in puffs) * 1.5
+
+    def env(p):
+        """foliage field: 1 at a puff centre, 0 on its surface, < 0 outside"""
+        best = -1.3
+        for co, i, d in kdp.find_range(p, RQ):
+            c, rh, rv, _ = puffs[i]
+            d2 = ((p.x - c.x) ** 2 + (p.y - c.y) ** 2) / (rh * rh) + ((p.z - c.z) / rv) ** 2
+            if 1.0 - d2 > best:
+                best = 1.0 - d2
+        return best + 0.22 * n3b(p.x, p.y, p.z)
 
     # attractors
     att = []
-    lo = Vector((B.x - 64, B.y - 28, B.z + 48))
-    hi = Vector((B.x + 49, B.y + 28, B.z + 97))
     tries = 0
-    while len(att) < 15000 and tries < 800000:
+    while len(att) < 15000 and tries < 600000:
         tries += 1
-        p = Vector((rng.uniform(lo.x, hi.x), rng.uniform(lo.y, hi.y), rng.uniform(lo.z, hi.z)))
+        p = rnd_box()
         e = env(p)
-        if e > 0.0 or (e > -0.35 and rng.random() < 0.08):     # a few outside: branches poke out
+        if e > 0.0 or (e > -0.6 and rng.random() < 0.06):     # a few outside: twigs poke out
+            att.append(p)
+        elif env_big(p) > 0.25 and rng.random() < 0.02:       # sparse inner branches
             att.append(p)
 
     # seeds: limb axis points (fixed)
@@ -871,52 +906,56 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
         return (rng.uniform(-math.pi, math.pi), rng.uniform(-math.pi, math.pi), rng.uniform(-math.pi, math.pi))
 
     def glow_of(e, p):
-        g = 0.22 + 2.1 * _sm(-0.3, 0.8, e) ** 1.3                      # brighter deep inside
+        eb = env_big(p)
+        g = 0.2 + 1.1 * _sm(-0.4, 0.7, e) + 1.2 * _sm(0.0, 0.8, eb) ** 1.5   # brighter in pads & crown core
         g *= 0.55 + 0.9 * _sm(-0.6, 0.6, n3b(p.x * 0.9 + 7.0, p.y * 0.9, p.z * 0.9))   # bright clumps
         if rng.random() < 0.04:
             g *= 2.5                                   # scattered hot pockets of light
-        return max(0.15, g)
+        return max(0.12, g)
+
+    def hang_rot():
+        return (rng.uniform(-.3, .3), rng.uniform(-.3, .3), rng.uniform(-math.pi, math.pi))
 
     for i in range(nfixed, nn):
         if rad[i] > 0.16:
             continue
         p = pos[i]
         e = env(p)
-        clump = n3((p.x + 50.0) * 2.6, p.y * 2.6, p.z * 2.6)       # pockets & holes
-        puff = n3b((p.x - 31.0) * 0.45, (p.y + 7.0) * 0.45, p.z * 0.45)   # sub-crown "puffs"
-        if (clump < -0.2 or puff < -0.3) and rng.random() < 0.8:
-            continue
-        if e > 0.25:
+        if e > 0.3:
             k = rng.choice((3, 4, 5, 6))
         elif e > 0.0:
             k = rng.choice((2, 3, 3, 4))
-        else:
+        elif e > -0.5:
             k = rng.choice((0, 1, 1, 2))
+        else:
+            k = rng.choice((0, 0, 1))
         for _ in range(k):
             q = p + Vector((rng.gauss(0, 0.9), rng.gauss(0, 0.9), rng.gauss(0, 0.7)))
             eq = env(q)
-            if eq < -0.12 and rng.random() < 0.6:
+            if eq < -0.1 and rng.random() < 0.65:
                 # sparse wispy edge: single leaves / small sprigs
-                leaf_pts.append((q, 5, rrot(), rng.uniform(0.9, 1.4), glow_of(eq, q), rng.random()))
+                leaf_pts.append((q, 5, rrot(), rng.uniform(0.9, 1.5), glow_of(eq, q), rng.random()))
                 continue
             sc = rng.uniform(0.75, 1.2) * (0.75 + 0.35 * _sm(-0.2, 0.4, eq))
             leaf_pts.append((q, rng.randrange(4), rrot(), sc, glow_of(eq, q), rng.random()))
-        # hanging streamers under the lobes
-        if e < 0.25 and rng.random() < 0.22:
-            below = all(p.z < lb_[2] for lb_ in lobes if abs(p.x - lb_[0]) < lb_[3])
-            if below or rng.random() < 0.3:
-                leaf_pts.append((p, 4, (rng.uniform(-.25, .25), rng.uniform(-.25, .25), rng.uniform(-math.pi, math.pi)),
-                                 rng.uniform(1.0, 1.7), glow_of(e, p), rng.random()))
-    # inner filler: denser, brighter clusters deep inside the crown
+        # hanging streamers trailing from the undersides of the pads
+        if -0.6 < e < 0.35 and rng.random() < 0.25:
+            co, j, d = kdp.find(p)
+            if p.z < co.z - 0.25 * puffs[j][2] or rng.random() < 0.15:
+                leaf_pts.append((p, 4, hang_rot(), rng.uniform(1.0, 1.8), glow_of(e, p), rng.random()))
+    # filler: dense, bright clusters inside the pads (the twigs alone leave them too airy)
     nfill = 0
     tries = 0
-    while nfill < 22000 and tries < 600000:
+    while nfill < 34000 and tries < 700000:
         tries += 1
-        p = Vector((rng.uniform(lo.x, hi.x), rng.uniform(lo.y, hi.y), rng.uniform(lo.z, hi.z)))
+        p = rnd_box()
         e = env(p)
-        if e > 0.3 and n3((p.x + 50.0) * 2.6, p.y * 2.6, p.z * 2.6) > -0.05:
-            leaf_pts.append((p, rng.randrange(4), rrot(), rng.uniform(1.2, 1.9), glow_of(e, p) * 1.15, rng.random()))
+        if e > 0.15:
+            leaf_pts.append((p, rng.randrange(4), rrot(), rng.uniform(1.0, 1.7), glow_of(e, p), rng.random()))
             nfill += 1
+        elif e > -0.35 and rng.random() < 0.06:          # wisps around the pads
+            leaf_pts.append((p, rng.choice((4, 5, 5)), hang_rot() if rng.random() < 0.5 else rrot(),
+                             rng.uniform(0.9, 1.5), glow_of(e, p), rng.random()))
     ng = _instancer_group(bpy, var_coll)
     leaves_obj = _points_object(bpy, "Erdtree_Leaves", leaf_pts, root_coll, ng)
 
