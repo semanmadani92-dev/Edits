@@ -7,7 +7,7 @@ gold-brown banners, gothic statues, shields; framed canvases between the columns
 painting on the end wall that the camera pushes into.
 
     python gothic_castle.py --canvases a.jpg ... --final erdtree.jpg --out frames/ \
-        [--seconds 20] [--start 1 --end N] [--size 720x1280] [--samples 32]
+        [--path tour | --path-json shot.json] [--seconds 20] [--start 1 --end N] [--size 720x1280] [--samples 32]
 Deterministic: several workers can each render a frame range of the same scene.
 Assets: python getassets.py  (Poly Haven, CC0) -> assets/polyhaven/
 """
@@ -490,9 +490,17 @@ PATHS = {
 }
 
 
-def camera_path(seconds, name="walk"):
-    """(time, position, look-at) for path `name`, scaled to `seconds`."""
-    P = PATHS[name]
+def load_path_json(fn):
+    """Keyframes saved from the shot director page: {"keys": [{"t", "pos": [x,y,z], "look": [x,y,z]}], ...}."""
+    import json
+    d = json.loads(Path(fn).read_text())
+    keys = sorted(d["keys"], key=lambda k: k["t"])
+    return d, [(float(k["t"]), tuple(map(float, k["pos"])), tuple(map(float, k["look"]))) for k in keys]
+
+
+def camera_path(seconds, name="walk", custom=None):
+    """(time, position, look-at) for path `name` (or a custom key list), scaled to `seconds`."""
+    P = custom or PATHS[name]
     k = seconds / P[-1][0]
     return [(t * k, p, l) for t, p, l in P]
 
@@ -509,6 +517,7 @@ def main():
     ap.add_argument("--final-words", help="the final painting with words on it (paint_words.py), burned in at --words-at")
     ap.add_argument("--words-at", type=float, default=22.0, help="seconds (in --seconds time) when the words appear")
     ap.add_argument("--path", choices=sorted(PATHS), default="tour")
+    ap.add_argument("--path-json", help="keyframes exported from the shot director page (overrides --path)")
     ap.add_argument("--seconds", type=float, help="default: the path's authored length")
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--start", type=int, default=1)
@@ -520,7 +529,12 @@ def main():
     ap.add_argument("--save-blend", help="also save the built scene as a .blend file")
     ap.add_argument("--resume", action="store_true", help="skip frames already in --out (restartable renders)")
     a = ap.parse_args()
-    a.seconds = a.seconds or PATHS[a.path][-1][0]
+    custom = None
+    if a.path_json:
+        shot, custom = load_path_json(a.path_json)
+        if "words_at" in shot and "--words-at" not in " ".join(__import__("sys").argv):
+            a.words_at = float(shot["words_at"])
+    a.seconds = a.seconds or (custom or PATHS[a.path])[-1][0]
     import bpy
     size = tuple(int(v) for v in a.size.split("x"))
     build(bpy, [Path(c).resolve() for c in a.canvases], Path(a.final).resolve(), size, a.samples)
@@ -543,7 +557,7 @@ def main():
     sc.collection.objects.link(target)
     con = cam.constraints.new("TRACK_TO")
     con.target, con.track_axis, con.up_axis = target, "TRACK_NEGATIVE_Z", "UP_Y"
-    path = camera_path(a.seconds, a.path)
+    path = camera_path(a.seconds, a.path, custom)
     for f in range(1, n + 1):
         t = (f - 1) / a.fps
         i = max(j for j in range(len(path)) if path[j][0] <= t)
