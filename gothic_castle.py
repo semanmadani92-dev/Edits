@@ -490,19 +490,37 @@ PATHS = {
 }
 
 
+EASES = {"smooth": lambda u: u * u * (3 - 2 * u), "linear": lambda u: u, "in": lambda u: u * u,
+         "out": lambda u: 1 - (1 - u) ** 2, "hold": lambda u: 0.0}
+DEFAULT_FOV = 62.0   # vertical field of view (degrees)
+
+
 def load_path_json(fn):
-    """Keyframes saved from the shot director page: {"keys": [{"t", "pos": [x,y,z], "look": [x,y,z]}], ...}."""
+    """Keyframes saved from the shot director page:
+    {"keys": [{"t", "pos": [x,y,z], "look": [x,y,z], "fov"?, "roll"?, "cut"?, "ease"?}], "words_at"?, "voices"?}
+    cut: hard cut to this key (no move from the previous one); ease: how the move out of this key accelerates."""
     import json
     d = json.loads(Path(fn).read_text())
-    keys = sorted(d["keys"], key=lambda k: k["t"])
-    return d, [(float(k["t"]), tuple(map(float, k["pos"])), tuple(map(float, k["look"]))) for k in keys]
+    return d, sorted(d["keys"], key=lambda k: k["t"])
 
 
 def camera_path(seconds, name="walk", custom=None):
-    """(time, position, look-at) for path `name` (or a custom key list), scaled to `seconds`."""
-    P = custom or PATHS[name]
-    k = seconds / P[-1][0]
-    return [(t * k, p, l) for t, p, l in P]
+    """Keyframe dicts for path `name` (or a custom key list), scaled to `seconds`."""
+    P = custom or [{"t": t, "pos": p, "look": l} for t, p, l in PATHS[name]]
+    k = seconds / P[-1]["t"]
+    return [dict(key, t=key["t"] * k) for key in P]
+
+
+def sample(keys, t):
+    """(pos, look, fov, roll) at time t. The shot director page uses the same rules."""
+    i = max([j for j, key in enumerate(keys) if key["t"] <= t] or [0])
+    i = min(i, len(keys) - 2)
+    a, b = keys[i], keys[i + 1]
+    raw = (t - a["t"]) / ((b["t"] - a["t"]) or 1e-6)
+    u = 1.0 if raw >= 1 else 0.0 if (b.get("cut") or raw <= 0) else EASES[a.get("ease", "smooth")](raw)
+    lerp = lambda p, q: tuple(p[c] + (q[c] - p[c]) * u for c in range(3))
+    mix = lambda f, d: a.get(f, d) + (b.get(f, d) - a.get(f, d)) * u
+    return lerp(a["pos"], b["pos"]), lerp(a["look"], b["look"]), mix("fov", DEFAULT_FOV), mix("roll", 0.0)
 
 
 def smooth(t):
@@ -534,7 +552,7 @@ def main():
         shot, custom = load_path_json(a.path_json)
         if "words_at" in shot and "--words-at" not in " ".join(__import__("sys").argv):
             a.words_at = float(shot["words_at"])
-    a.seconds = a.seconds or (custom or PATHS[a.path])[-1][0]
+    a.seconds = a.seconds or (custom[-1]["t"] if custom else PATHS[a.path][-1][0])
     import bpy
     size = tuple(int(v) for v in a.size.split("x"))
     build(bpy, [Path(c).resolve() for c in a.canvases], Path(a.final).resolve(), size, a.samples)
@@ -547,28 +565,23 @@ def main():
     n = int(round(a.seconds * a.fps))
     sc.render.fps = a.fps
     sc.frame_start, sc.frame_end, sc.frame_step = a.start, (a.end or n), a.step
+    import mathutils
     cam_data = bpy.data.cameras.new("cam")
     cam_data.sensor_fit = "VERTICAL"
-    cam_data.angle_y = math.radians(62)
     cam = bpy.data.objects.new("cam", cam_data)
     sc.collection.objects.link(cam)
     sc.camera = cam
-    target = bpy.data.objects.new("target", None)
-    sc.collection.objects.link(target)
-    con = cam.constraints.new("TRACK_TO")
-    con.target, con.track_axis, con.up_axis = target, "TRACK_NEGATIVE_Z", "UP_Y"
+    cam.rotation_mode = "QUATERNION"
     path = camera_path(a.seconds, a.path, custom)
     for f in range(1, n + 1):
-        t = (f - 1) / a.fps
-        i = max(j for j in range(len(path)) if path[j][0] <= t)
-        i = min(i, len(path) - 2)
-        t0, p0, l0 = path[i]
-        t1, p1, l1 = path[i + 1]
-        u = smooth(min(1.0, max(0.0, (t - t0) / (t1 - t0))))
-        cam.location = tuple(p0[c] + (p1[c] - p0[c]) * u for c in range(3))
-        target.location = tuple(l0[c] + (l1[c] - l0[c]) * u for c in range(3))
+        pos, look, fov, roll = sample(path, (f - 1) / a.fps)
+        cam.location = pos
+        d = mathutils.Vector(look) - mathutils.Vector(pos)
+        cam.rotation_quaternion = d.to_track_quat("-Z", "Y") @ mathutils.Quaternion((0, 0, 1), math.radians(roll))
+        cam_data.angle_y = math.radians(fov)
         cam.keyframe_insert("location", frame=f)
-        target.keyframe_insert("location", frame=f)
+        cam.keyframe_insert("rotation_quaternion", frame=f)
+        cam_data.keyframe_insert("lens", frame=f)
     if a.save_blend:
         bpy.ops.wm.save_as_mainfile(filepath=str(Path(a.save_blend).resolve()))
     out = Path(a.out)
