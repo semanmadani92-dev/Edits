@@ -493,6 +493,8 @@ PATHS = {
 EASES = {"smooth": lambda u: u * u * (3 - 2 * u), "linear": lambda u: u, "in": lambda u: u * u,
          "out": lambda u: 1 - (1 - u) ** 2, "hold": lambda u: 0.0}
 DEFAULT_FOV = 62.0   # vertical field of view (degrees)
+STEP_HZ = 1.85       # walking steps per second (head bob)
+LAND_Y0 = 40.8       # the landscape inside the final painting starts here (painting_land.py)
 
 
 def load_path_json(fn):
@@ -511,25 +513,53 @@ def camera_path(seconds, name="walk", custom=None):
     return [dict(key, t=key["t"] * k) for key in P]
 
 
-def sample(keys, t):
-    """(pos, look, fov, roll) at time t. The shot director page uses the same rules."""
+def _seg(keys, t):
     i = max([j for j, key in enumerate(keys) if key["t"] <= t] or [0])
     i = min(i, len(keys) - 2)
     a, b = keys[i], keys[i + 1]
     raw = (t - a["t"]) / ((b["t"] - a["t"]) or 1e-6)
-    u = 1.0 if raw >= 1 else 0.0 if (b.get("cut") or raw <= 0) else EASES[a.get("ease", "smooth")](raw)
-    lerp = lambda p, q: tuple(p[c] + (q[c] - p[c]) * u for c in range(3))
+    ez = lambda f: 1.0 if raw >= 1 else 0.0 if (b.get("cut") or raw <= 0) else EASES.get(f or "smooth", EASES["smooth"])(raw)
+    return a, b, ez(a.get("ease")), ez(a.get("pease") or ("linear" if a.get("walk") else a.get("ease")))
+
+
+def grounded(p, walk):
+    """Walking keys keep the eyes EYE above the ground inside the painting (painting_land.land_h)."""
+    if walk and p[1] > LAND_Y0:
+        from painting_land import land_h
+        return (p[0], p[1], land_h(p[0], p[1]) + EYE)
+    return tuple(p)
+
+
+def _wpos(keys, t):
+    a, b, _, pu = _seg(keys, t)
+    return grounded([a["pos"][c] + (b["pos"][c] - a["pos"][c]) * pu for c in range(3)], a.get("walk"))
+
+
+def sample(keys, t):
+    """(pos, look, fov, roll) at time t. The shot director page uses the same rules.
+    walk: feet on the ground, steady pace (or `pease`), and a head bob that grows with walking speed."""
+    a, b, u, _ = _seg(keys, t)
     mix = lambda f, d: a.get(f, d) + (b.get(f, d) - a.get(f, d)) * u
-    pos = lerp(a["pos"], b["pos"])
+    pos = list(_wpos(keys, t))
+    bob_roll = 0.0
+    if a.get("walk"):
+        q, r = _wpos(keys, t + 0.05), _wpos(keys, t - 0.05)
+        amp = min(1.0, math.hypot(q[0] - r[0], q[1] - r[1]) / 0.1 / 1.4)
+        ph = 2 * math.pi * STEP_HZ * t
+        pos[2] += amp * 0.03 * math.cos(ph)
+        pos[0] += amp * 0.015 * math.sin(ph / 2)
+        bob_roll = amp * 0.5 * math.sin(ph / 2)
+    pos = tuple(pos)
     if all(abs(x - y) < 1e-6 for x, y in zip(a["look"], b["look"])):   # tracking one target
         look = tuple(map(float, a["look"]))
     else:   # turn the head at an even angular pace instead of sliding the target across the room
-        (y0, p0, d0), (y1, p1, d1) = look_angles(a["pos"], a["look"]), look_angles(b["pos"], b["look"])
+        (y0, p0, d0) = look_angles(grounded(a["pos"], a.get("walk")), a["look"])
+        (y1, p1, d1) = look_angles(grounded(b["pos"], a.get("walk")), b["look"])
         dy = (y1 - y0 + math.pi) % (2 * math.pi) - math.pi
         yaw, pitch, dist = y0 + dy * u, p0 + (p1 - p0) * u, d0 + (d1 - d0) * u
         look = (pos[0] + math.sin(yaw) * math.cos(pitch) * dist, pos[1] + math.cos(yaw) * math.cos(pitch) * dist,
                 pos[2] + math.sin(pitch) * dist)
-    return pos, look, mix("fov", DEFAULT_FOV), mix("roll", 0.0)
+    return pos, look, mix("fov", DEFAULT_FOV), mix("roll", 0.0) + bob_roll
 
 
 def look_angles(pos, look):
