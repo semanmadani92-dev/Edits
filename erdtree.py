@@ -22,6 +22,8 @@ import random
 
 TAU = 2.0 * math.pi
 LEAF_EMIT = (1.0, 0.72, 0.28)
+LEAF_GLOW = 0.5        # emission strength of a leaf with glow attribute 1.0 (inner crown ~1.5-2.5, edges ~0.4)
+MOTE_GLOW = 3.0
 
 
 # ------------------------------------------------------------------ small helpers
@@ -279,30 +281,37 @@ def _leaf_material(bpy, name, strength, translucency=0.35):
     hue = N.new("ShaderNodeAttribute")
     hue.attribute_type = "INSTANCER"
     hue.attribute_name = "lhue"
+    # emission hue: deeper amber .. pale gold around LEAF_EMIT, per instance
     col = N.new("ShaderNodeMix")
     col.data_type = "RGBA"
     L.new(hue.outputs["Fac"], col.inputs["Factor"])
-    col.inputs[6].default_value = (1.0, 0.56, 0.08, 1)
-    col.inputs[7].default_value = (1.0, 0.82, 0.30, 1)
+    col.inputs[6].default_value = (1.0, 0.63, 0.20, 1)
+    col.inputs[7].default_value = (1.0, 0.85, 0.38, 1)
     es = N.new("ShaderNodeMath")
     es.operation = "MULTIPLY"
     L.new(glow.outputs["Fac"], es.inputs[0])
     es.inputs[1].default_value = strength
     L.new(col.outputs[2], bsdf.inputs["Emission Color"])
     L.new(es.outputs[0], bsdf.inputs["Emission Strength"])
+    # reflectance: saturated gold leaf, with a slight metallic-gilded sheen
     base = N.new("ShaderNodeMix")
-    base.data_type, base.blend_type = "RGBA", "MULTIPLY"
-    base.inputs["Factor"].default_value = 1.0
-    L.new(col.outputs[2], base.inputs[6])
-    base.inputs[7].default_value = (0.42, 0.40, 0.30, 1)
+    base.data_type = "RGBA"
+    L.new(hue.outputs["Fac"], base.inputs["Factor"])
+    base.inputs[6].default_value = (0.48, 0.38, 0.13, 1)    # moderate albedo: inter-reflections inside a
+    base.inputs[7].default_value = (0.56, 0.50, 0.20, 1)    # glowing crown must not drift to orange-white
     L.new(base.outputs[2], bsdf.inputs["Base Color"])
-    bsdf.inputs["Roughness"].default_value = 0.42
+    bsdf.inputs["Roughness"].default_value = 0.5
+    try:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.3
+    except Exception:
+        pass
+    # backlit leaves: golden transmission (the sun stands behind the tree in the shot)
     tr = N.new("ShaderNodeBsdfTranslucent")
-    trc = N.new("ShaderNodeMix")              # paler transmission so stacked layers stay golden, not orange
+    trc = N.new("ShaderNodeMix")
     trc.data_type = "RGBA"
-    trc.inputs["Factor"].default_value = 0.7
+    trc.inputs["Factor"].default_value = 0.75
     L.new(col.outputs[2], trc.inputs[6])
-    trc.inputs[7].default_value = (1.0, 0.95, 0.75, 1)
+    trc.inputs[7].default_value = (0.95, 0.90, 0.72, 1)
     L.new(trc.outputs[2], tr.inputs["Color"])
     mx = N.new("ShaderNodeMixShader")
     mx.inputs["Fac"].default_value = translucency
@@ -477,8 +486,8 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
     root_coll = bpy.data.collections.new("Erdtree")
     bpy.context.scene.collection.children.link(root_coll)
     bark = _bark_material(bpy)
-    leaf_mat = _leaf_material(bpy, "erdtree_leaf", 0.55, 0.25)
-    mote_mat = _leaf_material(bpy, "erdtree_mote", 1.6, 0.25)
+    leaf_mat = _leaf_material(bpy, "erdtree_leaf", LEAF_GLOW, 0.3)
+    mote_mat = _leaf_material(bpy, "erdtree_mote", MOTE_GLOW, 0.3)
 
     # ---------------- trunk axis & profile
     ph1, ph2 = rng.uniform(0, TAU), rng.uniform(0, TAU)
@@ -736,7 +745,7 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
     lo = Vector((B.x - 64, B.y - 28, B.z + 48))
     hi = Vector((B.x + 49, B.y + 28, B.z + 97))
     tries = 0
-    while len(att) < 7000 and tries < 400000:
+    while len(att) < 15000 and tries < 800000:
         tries += 1
         p = Vector((rng.uniform(lo.x, hi.x), rng.uniform(lo.y, hi.y), rng.uniform(lo.z, hi.z)))
         e = env(p)
@@ -754,10 +763,10 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
             fixed.append(True)
             frad.append(limb_rb(lb, s, rc0) + 0.8 * (1 - 0.7 * s))
     nfixed = len(pos)
-    D, INFL, KILL = 1.25, 10.0, 2.0
+    D, INFL, KILL = 1.05, 9.0, 1.7
     nchild = [0] * len(pos)
     alive = att
-    for it in range(170):
+    for it in range(260):
         kd = KDTree(len(pos))
         for i, p in enumerate(pos):
             kd.insert(p, i)
@@ -862,10 +871,11 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
         return (rng.uniform(-math.pi, math.pi), rng.uniform(-math.pi, math.pi), rng.uniform(-math.pi, math.pi))
 
     def glow_of(e, p):
-        g = 0.3 + 1.6 * _sm(-0.2, 0.6, e) + 0.35 * n3b(p.x * 1.7, p.y * 1.7, p.z * 1.7)
-        if rng.random() < 0.05:
-            g *= 3.0                                   # scattered hot pockets of light
-        return max(0.25, g)
+        g = 0.22 + 2.1 * _sm(-0.3, 0.8, e) ** 1.3                      # brighter deep inside
+        g *= 0.55 + 0.9 * _sm(-0.6, 0.6, n3b(p.x * 0.9 + 7.0, p.y * 0.9, p.z * 0.9))   # bright clumps
+        if rng.random() < 0.04:
+            g *= 2.5                                   # scattered hot pockets of light
+        return max(0.15, g)
 
     for i in range(nfixed, nn):
         if rad[i] > 0.16:
@@ -877,11 +887,11 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
         if (clump < -0.2 or puff < -0.3) and rng.random() < 0.8:
             continue
         if e > 0.25:
-            k = rng.choice((2, 3, 3, 4))
+            k = rng.choice((3, 4, 5, 6))
         elif e > 0.0:
-            k = rng.choice((1, 2, 2))
+            k = rng.choice((2, 3, 3, 4))
         else:
-            k = 1 if rng.random() < 0.6 else 0
+            k = rng.choice((0, 1, 1, 2))
         for _ in range(k):
             q = p + Vector((rng.gauss(0, 0.9), rng.gauss(0, 0.9), rng.gauss(0, 0.7)))
             eq = env(q)
@@ -900,7 +910,7 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
     # inner filler: denser, brighter clusters deep inside the crown
     nfill = 0
     tries = 0
-    while nfill < 5000 and tries < 200000:
+    while nfill < 22000 and tries < 600000:
         tries += 1
         p = Vector((rng.uniform(lo.x, hi.x), rng.uniform(lo.y, hi.y), rng.uniform(lo.z, hi.z)))
         e = env(p)
