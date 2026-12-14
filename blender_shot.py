@@ -175,7 +175,7 @@ def ease(t):
 
 def render_shot(layers, out, seconds, move="push", word=None, word_color=(1.0, 0.55, 0.12), size=(1080, 1920),
                 fps=30, samples=10, threads=0, strength=1.0, seed=0, word_width=0.74, word_mode="screen",
-                word_color_rgb=(255, 150, 40), zoom=1.0):
+                word_color_rgb=(255, 150, 40), zoom=1.0, drift_k=1.0):
     import bpy  # imported here so --help works without Blender
     import cv2
     layers = Path(layers)
@@ -287,7 +287,7 @@ def render_shot(layers, out, seconds, move="push", word=None, word_color=(1.0, 0
     sc.frame_start, sc.frame_end = 1, n
     rng = np.random.default_rng(seed)
     side = 1 if rng.random() < 0.5 else -1
-    drift = min(half_w * 0.35, max(0.0, (xmax - xmin) / 2)) * strength
+    drift = min(half_w * 0.35, max(0.0, (xmax - xmin) / 2)) * strength * drift_k
     for f in range(1, n + 1):
         t = ease((f - 1) / (n - 1))
         if move == "push":      # dolly in + gentle drift: strong parallax on the cut-out
@@ -340,6 +340,7 @@ def main():
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--strength", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--drift", type=float, default=1.0, help="sideways drift amount (0 = straight push)")
     ap.add_argument("--zoom", type=float, default=1.0, help="start framing tighter than full image height")
     a = ap.parse_args()
     if a.layers.endswith(".json"):
@@ -348,10 +349,10 @@ def main():
         render_shot(job["layers"], job["out"], job["seconds"], job.get("move", "push"), job.get("word"),
                     size=size, fps=job.get("fps", a.fps), samples=job.get("samples", a.samples),
                     threads=job.get("threads", a.threads), strength=job.get("strength", 1.0), seed=job.get("seed", 0),
-                    word_width=job.get("word_width", 0.74), word_mode=job.get("word_mode", "screen"), zoom=job.get("zoom", 1.0))
+                    word_width=job.get("word_width", 0.74), word_mode=job.get("word_mode", "screen"), zoom=job.get("zoom", 1.0), drift_k=job.get("drift", 1.0))
     else:
         render_shot(a.layers, a.out, a.seconds, a.move, a.word, size=tuple(int(x) for x in a.size.split("x")),
-                    fps=a.fps, samples=a.samples, threads=a.threads, strength=a.strength, seed=a.seed, zoom=a.zoom)
+                    fps=a.fps, samples=a.samples, threads=a.threads, strength=a.strength, seed=a.seed, zoom=a.zoom, drift_k=a.drift)
 
 
 if __name__ == "__main__":
