@@ -407,6 +407,7 @@ def main():
     ap.add_argument("--samples", type=int, default=32)
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--save-blend", help="also save the built scene as a .blend file")
+    ap.add_argument("--resume", action="store_true", help="skip frames already in --out (restartable renders)")
     a = ap.parse_args()
     import bpy
     size = tuple(int(v) for v in a.size.split("x"))
@@ -445,6 +446,11 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     sc.render.image_settings.file_format = "PNG"
     sc.render.filepath = str(out.resolve() / "f_")
+    if a.resume:
+        sc.render.use_overwrite, sc.render.use_placeholder = False, True
+        for f in out.glob("f_*.png"):  # empty placeholders left by a killed render
+            if f.stat().st_size == 0:
+                f.unlink()
     bpy.ops.render.render(animation=True)
 
 
