@@ -48,7 +48,7 @@ def smooth(x):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("frames")
+    ap.add_argument("frames", help="castle frames folder (f_####.png) or a video of the walk-through")
     ap.add_argument("painting")
     ap.add_argument("out")
     ap.add_argument("--song", default=str(ROOT / "music" / "Witch Waltz.mp3"))
@@ -65,7 +65,22 @@ def main():
 
     W, H = map(int, a.size.split("x"))
     fps = a.fps
-    castle = sorted(Path(a.frames).glob("f_*.png"))
+    src = Path(a.frames)
+    if src.is_dir():                       # a folder of f_####.png frames
+        files = sorted(src.glob("f_*.png"))
+        n_castle = len(files)
+        castle_iter = (cv2.imread(str(f)) for f in files)
+    else:                                  # or one video of the whole walk-through
+        vcap = cv2.VideoCapture(str(src))
+        n_castle = int(vcap.get(cv2.CAP_PROP_FRAME_COUNT))
+        def _frames():
+            while True:
+                ok, fr = vcap.read()
+                if not ok:
+                    return
+                yield fr
+        castle_iter = _frames()
+    castle = [None] * n_castle             # filled lazily, in order
     paint = read_clip(a.painting)
     ov = int(round(a.overlap * fps))
     n = len(castle) + len(paint) - ov
@@ -88,6 +103,14 @@ def main():
            "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-shortest", a.out]
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
+    def castle_frame(i):
+        while castle[i] is None:
+            k = next(j for j, v in enumerate(castle) if v is None)
+            castle[k] = next(castle_iter)
+            if k > 0:
+                castle[k - 1] = False      # drop frames we're done with
+        return castle[i]
+
     def up(img):
         return cv2.resize(img, (W, H), interpolation=cv2.INTER_LANCZOS4)
 
@@ -101,13 +124,13 @@ def main():
     for i in range(n):
         t = i / fps
         if i < t0:
-            f = up(cv2.imread(str(castle[i])))
+            f = up(castle_frame(i))
         else:
             p = (i - t0) / max(1, ov)                   # 0..1 through the transition (>1 after)
             j = i - t0
             pf = up(zoom(paint[j], a.paint_zoom))
             if p < 1:
-                cf = up(cv2.imread(str(castle[i])))
+                cf = up(castle_frame(i))
                 cf = radial_blur(zoom(cf, 1 + 0.25 * smooth(p)), 0.12 * smooth(p), steps=6)
                 mix = smooth((p - 0.25) / 0.6)
                 f = cv2.addWeighted(cf, 1 - mix, pf, mix, 0)
