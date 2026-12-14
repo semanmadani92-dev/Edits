@@ -310,6 +310,7 @@ def framed_canvas(bpy, image, x, y, z, width, facing, gold, wood):
         else:
             o.rotation_euler = (math.radians(90), 0, math.radians(90 if facing > 0 else -90))
             o.location = (x + facing * off, y, z)
+    pic["pieces"] = [o.name for o in pieces[1:]]
     return pic
 
 
@@ -573,6 +574,129 @@ def smooth(t):
     return t * t * (3 - 2 * t)
 
 
+class Props:
+    """Knights that turn and beckon, and the walker's armoured hands (rules shared with the shot director page)."""
+
+    def __init__(self, bpy, sc, cam, props, land):
+        self.knights, self.hands, self.hand_props = [], None, [q for q in props if q.get("type") == "hands"]
+        knights = [q for q in props if q.get("type", "knight") == "knight"]
+        try:
+            import armor
+        except ImportError:
+            armor = None
+            print("armor.py not found: no knights or hands")
+        if armor and knights:
+            for i, q in enumerate(knights):
+                root, arms = armor.make_knight(bpy, f"knight_{i}")
+                root.location = (q["pos"][0], q["pos"][1], 0.0)
+                for p_ in arms.values():
+                    p_.rotation_mode = "ZYX"
+                self.knights.append((q, root, arms))
+        if armor and self.hand_props:
+            self.hands = armor.make_gauntlets(bpy)
+            for p_ in self.hands.values():
+                p_.parent = cam
+                p_.rotation_mode = "ZYX"
+
+    @staticmethod
+    def _children(o):
+        out = []
+        for c in o.children:
+            out += [c] + Props._children(c)
+        return out
+
+    def key(self, t, f):
+        for q, root, arms in self.knights:
+            u = smooth(min(1.0, max(0.0, (t - q["t"]) / q["dur"])))
+            yaw = math.radians(q["yaw0"] + (q["yaw1"] - q["yaw0"]) * u)
+            root.rotation_euler = (0, 0, math.pi - yaw)
+            root.keyframe_insert("rotation_euler", frame=f)
+            side = -1 if -math.sin(math.radians(q["yaw1"])) > 0 else 1
+            for sd, piv in arms.items():
+                piv.rotation_euler = (-0.45 * u, -sd * 1.2 * u, 0) if sd == side else (0, 0, 0)
+                piv.keyframe_insert("rotation_euler", frame=f)
+        if not self.hands:
+            return 0.0
+        hu = max([smooth(min(1, max(0, (t - q["t"]) / .7))) * smooth(min(1, max(0, (q["t"] + q["dur"] - t) / .7)))
+                  for q in self.hand_props] or [0.0])
+        t0 = self.hand_props[0]["t"] + .9
+        turn = smooth(min(1.0, max(0.0, (t - t0 - .3) / 1.1)))
+        for sx, piv in self.hands.items():
+            piv.location = (sx * (.085 + .04 * (1 - hu)), -.16 - .34 * (1 - hu) + .004 * math.sin(t * 1.3 + sx), -.52 + .1 * (1 - hu))
+            piv.rotation_euler = (.5 + .4 * (1 - hu), sx * .3, sx * (-.25 - 2.4 * turn))
+            piv.keyframe_insert("location", frame=f)
+            piv.keyframe_insert("rotation_euler", frame=f)
+            for c in self._children(piv):
+                c.hide_render = hu <= 0
+                c.keyframe_insert("hide_render", frame=f)
+        return hu
+
+
+class Portal:
+    """Walking into the final painting: the canvas dissolves, the end wall and the frame go, the eyes adjust."""
+
+    def __init__(self, bpy, sc, final, land):
+        self.on, self.sc = land, sc
+        if not land:
+            return
+        pic = next(o for o in bpy.data.objects if o.get("pieces") and o.active_material
+                   and o.active_material.name == f"canvas_{Path(final).resolve().stem}")
+        self.pieces = [bpy.data.objects[nm] for nm in pic["pieces"]]
+        self.end = bpy.data.objects["end"]
+        nt = pic.active_material.node_tree
+        out = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+        bsdf = nt.nodes["Principled BSDF"]
+        tr = nt.nodes.new("ShaderNodeBsdfTransparent")
+        self.mix = nt.nodes.new("ShaderNodeMixShader")
+        nt.links.new(tr.outputs[0], self.mix.inputs[1])
+        nt.links.new(bsdf.outputs[0], self.mix.inputs[2])
+        nt.links.new(self.mix.outputs[0], out.inputs["Surface"])
+        self.t_in = None
+
+    def key(self, pos, t, f, land_exposure):
+        if not self.on:
+            return
+        y = pos[1]
+        op = 1 - min(1.0, max(0.0, (y - 38.4) / 1.4))
+        self.mix.inputs[0].default_value = op
+        self.mix.inputs[0].keyframe_insert("default_value", frame=f)
+        self.end.hide_render = y > 38.3
+        self.end.keyframe_insert("hide_render", frame=f)
+        for o in self.pieces:
+            o.hide_render = op < 1
+            o.keyframe_insert("hide_render", frame=f)
+        # exposure: castle grade, a flood of daylight through the dissolving canvas, then the eyes adjust
+        if op < 1 and self.t_in is None:
+            self.t_in = t
+        if self.t_in is None:
+            e = -0.4
+        else:
+            k = t - self.t_in
+            flood = -0.4 + 2.0 * smooth(min(1.0, k / 0.9))
+            e = flood + (land_exposure - flood) * smooth(min(1.0, max(0.0, (k - 0.9) / 1.8)))
+        self.sc.view_settings.exposure = e
+        self.sc.view_settings.keyframe_insert("exposure", frame=f)
+
+
+def sun_beams(land, cam, fov, sc, pos, f):
+    """Aim the compositor's sun beams at where the sun sits in (or just outside) the frame."""
+    import mathutils
+    g = land["beams"]
+    R = cam.rotation_quaternion.to_matrix()
+    d = R.transposed() @ mathutils.Vector(land["sun"])
+    strength, sp = 0.0, (0.5, 1.2)
+    if d.z < 0 and pos[1] > END_Y:
+        ty = math.tan(math.radians(fov) / 2)
+        tx = ty * sc.render.resolution_x / sc.render.resolution_y
+        sp = (0.5 + 0.5 * (d.x / -d.z) / tx, 0.5 + 0.5 * (d.y / -d.z) / ty)
+        ang = math.degrees(math.acos(max(-1.0, min(1.0, -d.z))))
+        strength = 0.28 * max(0.0, 1 - ang / 70.0) * smooth(min(1.0, (pos[1] - END_Y) / 2.0))
+    g.inputs["Sun Position"].default_value = sp
+    g.inputs["Strength"].default_value = strength
+    g.inputs["Sun Position"].keyframe_insert("default_value", frame=f)
+    g.inputs["Strength"].keyframe_insert("default_value", frame=f)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--canvases", nargs="+", required=True)
@@ -592,8 +716,11 @@ def main():
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--save-blend", help="also save the built scene as a .blend file")
     ap.add_argument("--resume", action="store_true", help="skip frames already in --out (restartable renders)")
+    ap.add_argument("--land", action="store_true",
+                    help="also build the photoreal landscape inside the final painting (painting_land.py) and walk into it")
+    ap.add_argument("--land-exposure", type=float, default=0.25, help="exposure once the eyes have adjusted to daylight")
     a = ap.parse_args()
-    custom = None
+    custom = shot = None
     if a.path_json:
         shot, custom = load_path_json(a.path_json)
         if "words_at" in shot and "--words-at" not in " ".join(__import__("sys").argv):
@@ -619,8 +746,24 @@ def main():
     sc.camera = cam
     cam.rotation_mode = "QUATERNION"
     path = camera_path(a.seconds, a.path, custom)
+    sc.render.use_motion_blur, sc.render.motion_blur_shutter = True, 0.5
+    land = None
+    if a.land:
+        import painting_land
+        for o in [o for o in sc.objects if o.type == "LIGHT" and o.data.type == "SUN"]:
+            bpy.data.objects.remove(o)          # the castle's moonlight; the sky has its own sun now
+        land = painting_land.build_land(bpy, sc)
+        sc.render.use_persistent_data = True    # keep the big scene between frames: only the camera moves
+        sc.cycles.use_adaptive_sampling, sc.cycles.adaptive_threshold = True, 0.02
+        sc.cycles.max_bounces, sc.cycles.diffuse_bounces, sc.cycles.glossy_bounces = 6, 3, 3
+        sc.cycles.transparent_max_bounces, sc.cycles.sample_clamp_indirect = 16, 8
+        cam_data.dof.use_dof = True
+    props = (shot or {}).get("props", []) if a.path_json else []
+    anim = Props(bpy, sc, cam, props, land is not None)
+    portal = Portal(bpy, sc, a.final, land is not None)
     for f in range(1, n + 1):
-        pos, look, fov, roll = sample(path, (f - 1) / a.fps)
+        t = (f - 1) / a.fps
+        pos, look, fov, roll = sample(path, t)
         cam.location = pos
         d = mathutils.Vector(look) - mathutils.Vector(pos)
         cam.rotation_quaternion = d.to_track_quat("-Z", "Y") @ mathutils.Quaternion((0, 0, 1), math.radians(roll))
@@ -628,6 +771,15 @@ def main():
         cam.keyframe_insert("location", frame=f)
         cam.keyframe_insert("rotation_quaternion", frame=f)
         cam_data.keyframe_insert("lens", frame=f)
+        u_hands = anim.key(t, f)
+        portal.key(pos, t, f, a.land_exposure)
+        if land:
+            focus = max(0.6, END_Y - 0.1 - pos[1]) if pos[1] < END_Y else 2.0 + 23.0 * smooth(min(1.0, (pos[1] - END_Y) / 3.0))
+            cam_data.dof.focus_distance = focus + (0.55 - focus) * u_hands
+            cam_data.dof.aperture_fstop = 8.0 + (2.8 - 8.0) * u_hands
+            cam_data.dof.keyframe_insert("focus_distance", frame=f)
+            cam_data.dof.keyframe_insert("aperture_fstop", frame=f)
+            sun_beams(land, cam, fov, sc, pos, f)
     if a.save_blend:
         bpy.ops.wm.save_as_mainfile(filepath=str(Path(a.save_blend).resolve()))
     out = Path(a.out)

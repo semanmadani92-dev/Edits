@@ -650,7 +650,7 @@ def setup_world(bpy, sc):
     env.image = bpy.data.images.load(str(hdr), check_existing=True)
     # the sun in this sky is at longitude 143.9 deg (atan2(y, x) of its direction); turn it to SUN_DIR
     want = math.degrees(math.atan2(SUN_DIR[1], SUN_DIR[0]))
-    mp.inputs["Rotation"].default_value = (0, 0, math.radians(143.9 - want))
+    mp.inputs["Rotation"].default_value = (0, 0, math.radians(143.9 - want + 180.0))   # verified by rendering
     nt.links.new(tc.outputs["Generated"], mp.inputs["Vector"])
     nt.links.new(mp.outputs["Vector"], env.inputs["Vector"])
     warm = nt.nodes.new("ShaderNodeMix")
@@ -677,15 +677,24 @@ def compositor(bpy, sc, haze=(0.95, 0.82, 0.6)):
     N, L = ng.nodes, ng.links
     rl = N.new("CompositorNodeRLayers")
     out = N.new("NodeGroupOutput")
-    # haze: mix toward a sunlit haze colour by the mist pass (keeps the sky untouched: mist = 1 there)
+    # haze on the land only: the film is transparent, the sky comes from the environment pass behind it
+    sc.render.film_transparent = True
+    sc.view_layers[0].use_pass_environment = True
+    ao = N.new("CompositorNodeAlphaOver")
+    L.new(rl.outputs["Environment"], ao.inputs["Background"])
+    L.new(rl.outputs["Image"], ao.inputs["Foreground"])
     hz = N.new("ShaderNodeMix")
     hz.data_type = "RGBA"
     mm = N.new("ShaderNodeMath")
     mm.operation = "MULTIPLY"
-    mm.inputs[1].default_value = 0.55
     L.new(rl.outputs["Mist"], mm.inputs[0])
-    L.new(mm.outputs[0], hz.inputs["Factor"])
-    L.new(rl.outputs["Image"], hz.inputs[6])
+    L.new(rl.outputs["Alpha"], mm.inputs[1])
+    mm2 = N.new("ShaderNodeMath")
+    mm2.operation = "MULTIPLY"
+    mm2.inputs[1].default_value = 0.6
+    L.new(mm.outputs[0], mm2.inputs[0])
+    L.new(mm2.outputs[0], hz.inputs["Factor"])
+    L.new(ao.outputs["Image"], hz.inputs[6])
     hz.inputs[7].default_value = (*haze, 1)
     img = hz.outputs[2]
 
@@ -699,7 +708,7 @@ def compositor(bpy, sc, haze=(0.95, 0.82, 0.6)):
         return g
     bloom = glare(img, "Bloom", Threshold=1.2, Strength=0.35, Size=0.85)
     beams = glare(bloom.outputs["Image"], "Sun Beams", Threshold=2.0, Strength=0.0, Size=0.35)
-    ghosts = glare(beams.outputs["Image"], "Ghosts", Threshold=60.0, Strength=0.12, Iterations=3)
+    ghosts = glare(beams.outputs["Image"], "Ghosts", Threshold=200.0, Strength=0.025, Iterations=3)
     ld = N.new("CompositorNodeLensdist")
     L.new(ghosts.outputs["Image"], ld.inputs["Image"])
     for k, v in (("Distortion", -0.012), ("Dispersion", 0.012)):
