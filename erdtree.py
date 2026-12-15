@@ -27,9 +27,9 @@ import math
 import random
 
 TAU = 2.0 * math.pi
-LEAF_EMIT = (1.0, 0.72, 0.28)
-LEAF_GLOW = 1.0        # emission strength of a leaf with glow attribute 1.0 (inner crown ~1.5-2.5, edges ~0.4)
-MOTE_GLOW = 2.0
+LEAF_EMIT = (1.0, 0.62, 0.16)
+LEAF_GLOW = 1.6        # emission strength of a leaf with glow attribute 1.0 (inner crown ~1.5-2.5, edges ~0.4)
+MOTE_GLOW = 3.0
 LEAF_TRIS = 8          # triangles per leaf blade (fan of 2k outline points)
 
 

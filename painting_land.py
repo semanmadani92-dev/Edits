@@ -12,7 +12,7 @@ from pathlib import Path
 PH = Path(__file__).parent / "assets" / "polyhaven"
 Y0, Y1, XW = 40.8, 230.0, 90.0          # terrain extent (m)
 ENTRY = 1.9                              # the rise you step out onto (eye height there = canvas centre 3.6 m)
-TOWERS = [(-38, 108, 20), (-15, 112, 16), (-5, 110, 19), (9, 118, 34)]
+TOWERS = [(-38, 108, 20), (-15, 112, 16), (-6, 110, 19), (1, 118, 34)]
 TREE = (20.0, 165.0)
 CLIFF = (48.0, 135.0, 14.0)
 RUIN_Y, RUIN_X0, RUIN_X1 = 110.0, -46.0, 6.0
@@ -708,9 +708,8 @@ def compositor(bpy, sc, haze=(0.95, 0.82, 0.6)):
         return g
     bloom = glare(img, "Bloom", Threshold=1.2, Strength=0.35, Size=0.85)
     beams = glare(bloom.outputs["Image"], "Sun Beams", Threshold=2.0, Strength=0.0, Size=0.35)
-    ghosts = glare(beams.outputs["Image"], "Ghosts", Threshold=200.0, Strength=0.025, Iterations=3)
     ld = N.new("CompositorNodeLensdist")
-    L.new(ghosts.outputs["Image"], ld.inputs["Image"])
+    L.new(beams.outputs["Image"], ld.inputs["Image"])
     for k, v in (("Distortion", -0.012), ("Dispersion", 0.012)):
         if k in ld.inputs:
             ld.inputs[k].default_value = v
