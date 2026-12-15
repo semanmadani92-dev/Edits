@@ -7,23 +7,30 @@
 Builds, around ``base`` (ground point at the trunk centre, metres, Z up):
   * a braided trunk: 18 thick strands + counter-twisting vines + fine tendrils twisting like a
     rope around a slightly leaning axis, ~13 m thick at the ground, flaring into strand roots and
-    extra surface roots that spread ~25-30 m across the ground (partly buried);
+    extra surface roots (some forked) reaching 15-26 m from the axis (partly buried);
   * at 45-55 m the strands peel apart into six braided limbs (5 spreading + a central leader);
-  * a space-colonisation branch system that fans out from the limbs into ever finer twigs filling a
-    lumpy, flattened "cloud" crown (x: base-60..base+45, y: +-25, z: ~52..95);
+  * a broad, flattened umbrella (union of lobes, x: base-60..base+45, y: +-25, z: ~55..95) filled with
+    ~250 flattened foliage "pads", loosely layered, with gaps, a carved vault above the limbs and a
+    see-through, wispy rim;
+  * a space-colonisation branch system that fans out from the limbs into ever finer twigs reaching
+    into the pads;
   * the crown foliage: a few small golden leaf-cluster meshes (sprigs, a hanging streamer, a single
-    leaf) instanced tens of thousands of times with Geometry Nodes (Instance on Points with named
-    attributes for variant / rotation / scale / glow / hue), plus a few thousand floating motes.
-Materials (``erdtree_bark``, ``erdtree_leaf``, ``erdtree_mote``) are reused if they already exist.
-The scene, render and world settings are left untouched. Deterministic for a given seed.
+    leaf) instanced ~70k times with Geometry Nodes (Instance on Points with named point attributes
+    for variant / rotation / scale / glow / hue; glow is higher deep in the pads and the crown core,
+    and a per-leaf face attribute makes ~8% of the leaves glitter), plus ~1800 floating motes.
+Materials (``erdtree_bark``, ``erdtree_leaf``, ``erdtree_mote``) are reused if they already exist; their
+emission is excluded from light-tree sampling (thousands of emitters). The scene, render and world
+settings are left untouched. Deterministic for a given seed (separate random streams per part).
+Stats of the last build: ``build_erdtree.last_stats`` (also on the "Erdtree" collection).
 """
 import math
 import random
 
 TAU = 2.0 * math.pi
 LEAF_EMIT = (1.0, 0.72, 0.28)
-LEAF_GLOW = 0.5        # emission strength of a leaf with glow attribute 1.0 (inner crown ~1.5-2.5, edges ~0.4)
-MOTE_GLOW = 3.0
+LEAF_GLOW = 1.0        # emission strength of a leaf with glow attribute 1.0 (inner crown ~1.5-2.5, edges ~0.4)
+MOTE_GLOW = 2.0
+LEAF_TRIS = 8          # triangles per leaf blade (fan of 2k outline points)
 
 
 # ------------------------------------------------------------------ small helpers
@@ -259,8 +266,8 @@ def _bark_material(bpy):
         pass
     # faint inner light, a little stronger in the grooves
     inv = math_node("SUBTRACT", va=1.0, b=gp.outputs[0])
-    em = math_node("MULTIPLY_ADD", inv.outputs[0], vb=0.35)
-    em.inputs[2].default_value = 0.02
+    em = math_node("MULTIPLY_ADD", inv.outputs[0], vb=0.5)
+    em.inputs[2].default_value = 0.04
     bsdf.inputs["Emission Color"].default_value = (1.0, 0.70, 0.32, 1)
     L.new(em.outputs[0], bsdf.inputs["Emission Strength"])
     return m
@@ -285,11 +292,27 @@ def _leaf_material(bpy, name, strength, translucency=0.35):
     col = N.new("ShaderNodeMix")
     col.data_type = "RGBA"
     L.new(hue.outputs["Fac"], col.inputs["Factor"])
-    col.inputs[6].default_value = (1.0, 0.63, 0.20, 1)
-    col.inputs[7].default_value = (1.0, 0.85, 0.38, 1)
+    r, g, b = LEAF_EMIT                       # the brightness-correlated hue averages ~LEAF_EMIT
+    col.inputs[6].default_value = (r, g - 0.12, b - 0.13, 1)
+    col.inputs[7].default_value = (r, min(1.0, g + 0.10), b + 0.06, 1)
+    # per-leaf glitter: a random value per leaf face of the cluster meshes; ~8% of the leaves burn hot
+    spk = N.new("ShaderNodeAttribute")
+    spk.attribute_type = "GEOMETRY"
+    spk.attribute_name = "lspark"
+    sr = N.new("ShaderNodeMapRange")
+    sr.interpolation_type = "SMOOTHSTEP"
+    L.new(spk.outputs["Fac"], sr.inputs["Value"])
+    sr.inputs["From Min"].default_value = 0.86
+    sr.inputs["From Max"].default_value = 1.0
+    sr.inputs["To Min"].default_value = 0.6
+    sr.inputs["To Max"].default_value = 3.6
+    gs = N.new("ShaderNodeMath")
+    gs.operation = "MULTIPLY"
+    L.new(glow.outputs["Fac"], gs.inputs[0])
+    L.new(sr.outputs["Result"], gs.inputs[1])
     es = N.new("ShaderNodeMath")
     es.operation = "MULTIPLY"
-    L.new(glow.outputs["Fac"], es.inputs[0])
+    L.new(gs.outputs[0], es.inputs[0])
     es.inputs[1].default_value = strength
     L.new(col.outputs[2], bsdf.inputs["Emission Color"])
     L.new(es.outputs[0], bsdf.inputs["Emission Strength"])
@@ -297,8 +320,8 @@ def _leaf_material(bpy, name, strength, translucency=0.35):
     base = N.new("ShaderNodeMix")
     base.data_type = "RGBA"
     L.new(hue.outputs["Fac"], base.inputs["Factor"])
-    base.inputs[6].default_value = (0.48, 0.38, 0.13, 1)    # moderate albedo: inter-reflections inside a
-    base.inputs[7].default_value = (0.56, 0.50, 0.20, 1)    # glowing crown must not drift to orange-white
+    base.inputs[6].default_value = (0.55, 0.34, 0.08, 1)    # moderate albedo: inter-reflections inside a
+    base.inputs[7].default_value = (0.60, 0.48, 0.16, 1)    # glowing crown must not drift to orange-white
     L.new(base.outputs[2], bsdf.inputs["Base Color"])
     bsdf.inputs["Roughness"].default_value = 0.5
     try:
@@ -349,6 +372,13 @@ def _leaf_variants(bpy, rng, mat, Vector, Matrix):
     def finish(name, verts, faces):
         me = bpy.data.meshes.new(name)
         me.from_pydata([tuple(v) for v in verts], [], faces)
+        # one random value per leaf (each leaf is a fan of LEAF_TRIS triangles), read by the shader
+        a = me.attributes.new("lspark", "FLOAT", "FACE")
+        vals = []
+        for _ in range(len(faces) // LEAF_TRIS):
+            vals += [rng.random()] * LEAF_TRIS
+        vals += [rng.random()] * (len(faces) - len(vals))
+        a.data.foreach_set("value", vals)
         me.materials.append(mat)
         me.update()
         ob = bpy.data.objects.new(name, me)
@@ -481,7 +511,6 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
 
     rng = random.Random(seed)
     B = Vector(base)
-    up = Vector((0, 0, 1))
 
     root_coll = bpy.data.collections.new("Erdtree")
     bpy.context.scene.collection.children.link(root_coll)
@@ -653,7 +682,7 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
         lb["rb0"] = 0.55 + 0.32 * n
     for lb in limbs:
         for m in lb["strands"]:
-            strand(m["theta"], m["rs"], "main", limb=lb, root_r=rng.uniform(13.0, 16.5),
+            strand(m["theta"], m["rs"], "main", limb=lb, root_r=rng.uniform(14.0, 19.0),
                    z_join=rng.uniform(9.0, 13.0), sides=16, flute=0.07)
 
     # counter-twisting vines
@@ -695,30 +724,42 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
             rad.append(limb_rb(lb, s, r_out(H0) - 2.0) * (0.62 if n > 2 else 0.45) + 0.15)
         wood.tube(pts, rad, 12, flute=0.06, phase=rng.uniform(0, 6))
 
-    # extra surface roots snaking over the ground (partly buried)
-    for i in range(18):
-        a = TAU * i / 18 + rng.uniform(-0.15, 0.15)
-        reach = rng.uniform(11.0, 17.5)
-        rr0 = rng.uniform(0.7, 1.35)
-        meander = _Wob(rng, freq=0.35, amp=0.25, octaves=2)
-        lift = _Wob(rng, freq=0.6, amp=0.25, octaves=2)
+    # extra surface roots snaking over the ground (partly buried), reaching ~15-26 m from the axis;
+    # some fork once on the way out
+    def surface_root(a, r0, reach, rr0, z0, sides):
+        meander = _Wob(rng, freq=0.35, amp=0.22, octaves=2)
+        lift = _Wob(rng, freq=0.5, amp=0.3, octaves=2)
         pts, rad = [], []
-        n = 30
+        n = max(12, int((reach - r0) / 0.55))
         for j in range(n):
             t = j / (n - 1)
-            r = _lerp(r_out(2.0) - 1.4, reach, t)
-            aa = a + meander(t * 10) * t
-            z = _lerp(3.2, -0.9 * rr0, t ** 0.75) + lift(t * 10) * t * rr0
+            r = _lerp(r0, reach, t)
+            aa = a + meander(t * 10) * t * 0.6
+            z = _lerp(z0, -0.8 * rr0, t ** 0.6) + lift(t * 12) * t * (1 - t) * rr0 * 1.6
             pts.append(B + Vector((math.cos(aa) * r, math.sin(aa) * r, z)))
-            rad.append(rr0 * (1.0 - 0.75 * t) * (1 + 0.3 * (1 - t) ** 3))
+            rad.append(rr0 * (1.0 - 0.8 * t ** 0.8) * (1 + 0.35 * (1 - t) ** 3))
         pts.append(pts[-1] + (pts[-1] - pts[-2]).normalized() * 1.5 - Vector((0, 0, 0.8)))
         rad.append(rad[-1] * 0.4)
-        wood.tube(pts, rad, 8, flute=0.05, phase=rng.uniform(0, 6), cap_start=False)
+        wood.tube(pts, rad, sides, flute=0.05, phase=rng.uniform(0, 6), cap_start=False)
+        return pts, rad
+
+    for i in range(22):
+        a = TAU * i / 22 + rng.uniform(-0.12, 0.12)
+        reach = rng.uniform(14.0, 21.0) + (5.0 if rng.random() < 0.35 else 0.0)
+        rr0 = rng.uniform(0.9, 1.8)
+        pts, rad = surface_root(a, r_out(2.0) - 1.4, reach, rr0, 3.4, 10)
+        if rng.random() < 0.55:                          # fork
+            k = int(len(pts) * rng.uniform(0.35, 0.55))
+            q = pts[k] - B
+            r1 = math.hypot(q.x, q.y)
+            surface_root(math.atan2(q.y, q.x) + rng.choice((-1, 1)) * rng.uniform(0.12, 0.25), r1,
+                         r1 + rng.uniform(5.0, 9.0), rad[k] * 0.7, q.z + 0.2, 7)
 
     trunk_obj = wood.to_object(bpy, "Erdtree_Trunk", bark, root_coll)
     trunk_tris = wood.ntris()
 
     # ---------------- crown envelope: union of flattened lobes + noise
+    rng = random.Random(seed * 1009 + 1)          # own stream: trunk edits do not reshuffle the crown
     #            cx,  cy, cz,  rx,  ry, r_up, r_down   (relative to base)
     lobes_rel = [(-6, 0, 73, 24, 18, 19, 20), (-34, 5, 72, 19, 16, 13, 13), (-49, -5, 70, 12, 11, 9, 8),
                  (18, -4, 73, 18, 15, 13, 14), (33, 6, 71, 12, 10, 8, 9), (-17, 3, 85, 19, 13, 10, 9),
@@ -730,6 +771,7 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
                       rx * rng.uniform(0.93, 1.05), ry * rng.uniform(0.93, 1.05), ru, rd))
     n3 = _Noise3(rng, freq=0.07, n=7)
     n3b = _Noise3(rng, freq=0.21, n=5)
+    n3c = _Noise3(rng, freq=0.5, n=6)
 
     def env_big(p):
         """overall umbrella: > 0 inside, ~1 at the lobe centres"""
@@ -739,7 +781,7 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
             rz = ru if dz > 0 else rd
             d2 = ((p.x - cx) / rx) ** 2 + ((p.y - cy) / ry) ** 2 + (dz / rz) ** 2
             best = max(best, 1.0 - d2)
-        return best + 0.3 * n3(p.x, p.y, p.z)
+        return best + 0.42 * n3(p.x, p.y, p.z)
 
     lo = Vector((B.x - 64, B.y - 28, B.z + 48))
     hi = Vector((B.x + 49, B.y + 28, B.z + 97))
@@ -751,19 +793,27 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
     # reads as layered masses of light with gaps, a hollow, branch-filled interior and a bumpy outline
     puffs = []
     tries = 0
-    while len(puffs) < 120 and tries < 50000:
+    tier0 = rng.uniform(0.0, 13.0)
+    while len(puffs) < 260 and tries < 80000:
         tries += 1
         p = rnd_box()
         eb = env_big(p)
         if eb < -0.05 or (eb > 0.5 and rng.random() < 0.75):
             continue
-        rh = rng.uniform(5.0, 10.0) * (0.85 + 0.35 * _sm(0.0, 0.6, eb))
-        puffs.append((p, rh, rh * rng.uniform(0.45, 0.7), eb))
+        # large-scale gaps (sky shows through) and a loose horizontal layering of the pads
+        gap = _sm(-0.45, 0.05, n3(p.x * 0.8 + 40.0, p.y * 0.8, p.z * 1.6))
+        tier = 0.4 + 0.6 * math.cos(math.pi * (p.z - B.z - tier0) / 13.0) ** 2
+        if rng.random() > gap * tier:
+            continue
+        rh = rng.uniform(3.5, 8.0) * (0.85 + 0.35 * _sm(0.0, 0.6, eb))
+        puffs.append((p, rh, rh * rng.uniform(0.4, 0.62), eb))
     kdp = KDTree(len(puffs))
     for i, pf in enumerate(puffs):
         kdp.insert(pf[0], i)
     kdp.balance()
     RQ = max(pf[1] for pf in puffs) * 1.5
+
+    top = axis(H0 + 8.0)
 
     def env(p):
         """foliage field: 1 at a puff centre, 0 on its surface, < 0 outside"""
@@ -773,7 +823,12 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
             d2 = ((p.x - c.x) ** 2 + (p.y - c.y) ** 2) / (rh * rh) + ((p.z - c.z) / rv) ** 2
             if 1.0 - d2 > best:
                 best = 1.0 - d2
-        return best + 0.22 * n3b(p.x, p.y, p.z)
+        # carve the underside: an open vault above the limbs, lower towards the rim of the umbrella
+        rh = math.hypot(p.x - top.x, (p.y - top.y) * 1.4)
+        under = 65.5 - 0.32 * rh + 2.5 * n3(p.x * 2.0, p.y * 2.0, 0.0)
+        if p.z < B.z + under:
+            best -= (B.z + under - p.z) / 5.0
+        return best + 0.22 * n3b(p.x, p.y, p.z) + 0.22 * n3c(p.x, p.y, p.z)
 
     # attractors
     att = []
@@ -899,6 +954,7 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
     branch_tris = br.ntris()
 
     # ---------------- foliage points
+    rng = random.Random(seed * 1009 + 2)
     variants, var_coll = _leaf_variants(bpy, rng, leaf_mat, Vector, Matrix)
     leaf_pts = []
 
@@ -907,8 +963,8 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
 
     def glow_of(e, p):
         eb = env_big(p)
-        g = 0.2 + 1.1 * _sm(-0.4, 0.7, e) + 1.2 * _sm(0.0, 0.8, eb) ** 1.5   # brighter in pads & crown core
-        g *= 0.55 + 0.9 * _sm(-0.6, 0.6, n3b(p.x * 0.9 + 7.0, p.y * 0.9, p.z * 0.9))   # bright clumps
+        g = 0.12 + 1.2 * _sm(-0.3, 0.8, e) ** 1.4 + 1.3 * _sm(0.0, 0.8, eb) ** 1.5  # brighter in pads & core
+        g *= 0.4 + 1.2 * _sm(-0.6, 0.6, n3b(p.x * 0.9 + 7.0, p.y * 0.9, p.z * 0.9))   # bright clumps
         if rng.random() < 0.04:
             g *= 2.5                                   # scattered hot pockets of light
         return max(0.12, g)
@@ -925,10 +981,13 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
             k = rng.choice((3, 4, 5, 6))
         elif e > 0.0:
             k = rng.choice((2, 3, 3, 4))
-        elif e > -0.5:
-            k = rng.choice((0, 1, 1, 2))
+        elif e > -0.35:
+            k = rng.choice((0, 0, 1, 2))
         else:
-            k = rng.choice((0, 0, 1))
+            k = 1 if rng.random() < 0.12 else 0
+        rim = 1.0 - _sm(-0.15, 0.3, env_big(p))           # 1 at the outer silhouette of the umbrella
+        if e < 0.0 and rng.random() < 0.75 * rim:
+            k += rng.choice((1, 2, 2, 3))                  # feathery rim: twigs out there carry wisps
         for _ in range(k):
             q = p + Vector((rng.gauss(0, 0.9), rng.gauss(0, 0.9), rng.gauss(0, 0.7)))
             eq = env(q)
@@ -946,20 +1005,27 @@ def build_erdtree(bpy, base=(20.0, 165.0, 0.0), seed=7):
     # filler: dense, bright clusters inside the pads (the twigs alone leave them too airy)
     nfill = 0
     tries = 0
-    while nfill < 34000 and tries < 700000:
+    while nfill < 30000 and tries < 900000:
         tries += 1
         p = rnd_box()
         e = env(p)
-        if e > 0.15:
+        if e > -0.25 and rng.random() < _sm(-0.25, 0.7, e) ** 1.4 * (0.3 + 0.7 * _sm(-0.2, 0.45, env_big(p))):
+            # soft density falloff to the edge of each pad, and thinner, see-through pads on the rim
             leaf_pts.append((p, rng.randrange(4), rrot(), rng.uniform(1.0, 1.7), glow_of(e, p), rng.random()))
             nfill += 1
-        elif e > -0.35 and rng.random() < 0.06:          # wisps around the pads
+        elif e > -0.9 and rng.random() < 0.3:              # wisps around the pads, mostly on the rim
+            eb = env_big(p)
+            if eb < -0.3 or rng.random() > 0.13 + 0.7 * (1.0 - _sm(-0.15, 0.3, eb)):
+                continue
             leaf_pts.append((p, rng.choice((4, 5, 5)), hang_rot() if rng.random() < 0.5 else rrot(),
                              rng.uniform(0.9, 1.5), glow_of(e, p), rng.random()))
+    # hue follows brightness (dim leaves deeper amber, hot ones paler gold), with per-leaf jitter
+    leaf_pts = [(q, i, r, sc, g, min(1.0, 0.08 + 0.3 * min(g, 2.0) + 0.42 * h)) for q, i, r, sc, g, h in leaf_pts]
     ng = _instancer_group(bpy, var_coll)
     leaves_obj = _points_object(bpy, "Erdtree_Leaves", leaf_pts, root_coll, ng)
 
     # ---------------- floating motes below the crown (static)
+    rng = random.Random(seed * 1009 + 3)
     mote_var = _leaf_variants_mote(bpy, variants, mote_mat)
     mote_coll = bpy.data.collections.new("erdtree_mote_variants")
     mote_coll.objects.link(mote_var)
