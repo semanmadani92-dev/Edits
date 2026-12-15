@@ -648,7 +648,7 @@ def setup_world(bpy, sc):
     mp = nt.nodes.new("ShaderNodeMapping")
     env = nt.nodes.new("ShaderNodeTexEnvironment")
     env.image = bpy.data.images.load(str(hdr), check_existing=True)
-    # the sun in this sky is at longitude 143.9 deg (atan2(y, x) of its direction); turn it to SUN_DIR
+    # the sun in this sky is at plan angle -36.1 deg (= 143.9 + 180; atan2(y, x)); turn it to SUN_DIR
     want = math.degrees(math.atan2(SUN_DIR[1], SUN_DIR[0]))
     mp.inputs["Rotation"].default_value = (0, 0, math.radians(143.9 - want + 180.0))   # verified by rendering
     nt.links.new(tc.outputs["Generated"], mp.inputs["Vector"])
