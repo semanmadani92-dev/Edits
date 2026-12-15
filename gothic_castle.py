@@ -613,7 +613,7 @@ class Props:
             root.keyframe_insert("rotation_euler", frame=f)
             side = -1 if -math.sin(math.radians(q["yaw1"])) > 0 else 1
             for sd, piv in arms.items():
-                piv.rotation_euler = (-0.45 * u, -sd * 1.2 * u, 0) if sd == side else (0, 0, 0)
+                piv.rotation_euler = (-0.55 * u, -sd * 0.95 * u, 0) if sd == side else (0, 0, 0)
                 piv.keyframe_insert("rotation_euler", frame=f)
         if not self.hands:
             return 0.0
@@ -622,8 +622,8 @@ class Props:
         t0 = self.hand_props[0]["t"] + .9
         turn = smooth(min(1.0, max(0.0, (t - t0 - .3) / 1.1)))
         for sx, piv in self.hands.items():
-            piv.location = (sx * (.085 + .04 * (1 - hu)), -.16 - .34 * (1 - hu) + .004 * math.sin(t * 1.3 + sx), -.52 + .1 * (1 - hu))
-            piv.rotation_euler = (.5 + .4 * (1 - hu), sx * .3, sx * (-.25 - 2.4 * turn))
+            piv.location = (sx * (.112 + .04 * (1 - hu)), -.16 - .34 * (1 - hu) + .004 * math.sin(t * 1.3 + sx), -.52 + .1 * (1 - hu))
+            piv.rotation_euler = (.5 + .4 * (1 - hu), sx * .2, sx * (-.25 - 2.4 * turn))
             piv.keyframe_insert("location", frame=f)
             piv.keyframe_insert("rotation_euler", frame=f)
             for c in self._children(piv):

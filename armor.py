@@ -1037,7 +1037,7 @@ def _arm(bpy, M, side, piv, prefix):
     sriv = _MB(side)
     cloth = _MB(side)
     # concentric spherical spaulder lames (rotate inside the fixed shoulder dome)
-    for (R, a0, a1, b0, b1) in ((0.100, 60, 101, -118, 118), (0.0955, 36, 64, -112, 112)):
+    for (R, a0, a1, b0, b1) in ((0.110, 58, 101, -120, 120), (0.104, 40, 62, -114, 114), (0.098, 26, 44, -110, 110)):
         rows = []
         for i in range(7):
             al = math.radians(a0 + (a1 - a0) * i / 6)
@@ -1164,13 +1164,13 @@ def make_knight(bpy, name="knight"):
 
     # ---------------- gorget ----------------------------------------------
     steel.grid(torso_rows(1.462, 1.542, -math.pi, math.pi, 0.007, 64, 6, ridge=0.0), out=_radial_out)
-    for k, (z0, z1, r) in enumerate(((1.528, 1.572, 0.078), (1.565, 1.608, 0.070), (1.600, 1.648, 0.062))):
-        _hoop(steel, z0, z1, r + 0.004, r + 0.002, r, r - 0.002, r - 0.004, r - 0.006, n=40, nv=3)
+    for k, (z0, z1, r) in enumerate(((1.500, 1.548, 0.098), (1.538, 1.582, 0.091), (1.572, 1.612, 0.085))):
+        _hoop(steel, z0, z1, r + 0.016, r + 0.012, r + 0.010, r - 0.004, r - 0.006, r - 0.008, n=48, nv=3)
     # rondels
     for sx in (-1, 1):
         C = Vector((sx * 0.190, -0.088, 1.380))
         nrm = Vector((sx * 0.40, -0.9, 0.05))
-        _shell_disc(steel, C, nrm, 0.045, 0.045, cup=0.009, flutes=12, nu=36)
+        _shell_disc(steel, C, nrm, 0.042, 0.042, cup=0.008, flutes=0, nu=36)
         _rivet(brass, C + nrm.normalized() * 0.009, nrm, r=0.007, h=0.004, seg=12)
 
     # ---------------- shoulder domes (torso-fixed) -------------------------
@@ -1179,16 +1179,16 @@ def make_knight(bpy, name="knight"):
     for sx in (-1, 1):
         C = Vector((sx * SH, 0.0, SZ))
         rows = []
-        R = 0.108
+        R = 0.116
         for i in range(13):
             th_v = math.radians(1.5 + 76.0 * i / 12)          # polar from up (scaled per azimuth)
             row = []
             for j in range(48):
                 be = 2 * math.pi * j / 48                      # 0 = lateral
                 lat = math.cos(be)
-                lim = 78 if lat > 0 else 78 - 22 * (-lat) ** 0.7
+                lim = 78 if lat > 0 else 78 - 6 * (-lat) ** 0.7
                 th = th_v * lim / 77.5
-                rr = R * (1 + 0.06 * (abs(math.sin(be)) ** 2) * math.sin(th))
+                rr = R * (1 + 0.10 * (abs(math.sin(be)) ** 2) * math.sin(th))
                 ridge = 0.004 * math.exp(-(math.sin(be) * math.sin(th) / 0.08) ** 2) * math.sin(th)
                 row.append(C + Vector((sx * (rr + ridge) * math.sin(th) * lat,
                                        (rr + ridge) * math.sin(th) * math.sin(be),
@@ -1207,7 +1207,7 @@ def make_knight(bpy, name="knight"):
         lx = sx * 0.105
         # hose / arming
         _tube(dark, [Vector((lx, 0.005, 0.06 + 0.95 * i / 12)) for i in range(13)],
-              lambda t, th: (0.048 + 0.02 * t, 0.050 + 0.024 * t), up0=Vector((0, -1, 0)), nr=16)
+              lambda t, th: (0.034 + 0.022 * t, 0.036 + 0.026 * t), up0=Vector((0, -1, 0)), nr=16)
         # cuisse
         _hoop(steel, 0.605, 0.935, 0.060, 0.066, 0.060, 0.080, 0.086, 0.078, phi0=-2.35, phi1=2.35,
               closed=False, n=40, nv=10, cx=lx, cy=0.004, ridge=0.005)
@@ -1294,9 +1294,12 @@ def make_knight(bpy, name="knight"):
     # ---------------- tabard panels -----------------------------------------
     def panel_pt(x, z, sgn):
         k = (0.99 - z) / 0.47
-        w = 0.145 + 0.05 * k
+        w = 0.100 + 0.09 * k
         xx = x * w
-        y = -(0.118 + 0.048 * k) + 1.0 * xx * xx + 0.0075 * math.sin(xx * 52 + 0.6) * k ** 1.2
+        d0 = 0.117 if sgn > 0 else 0.107
+        dz = 0.99 - z
+        depth = d0 + 0.155 * min(dz, 0.116) + 0.07 * max(0.0, dz - 0.116)
+        y = -depth + 2.2 * xx * xx + 0.0075 * math.sin(xx * 52 + 0.6) * k ** 1.2
         return Vector((xx, sgn * y, z))
     for sgn in (1, -1):
         rows = [[panel_pt(-1 + 2 * j / 30, 0.99 - 0.47 * i / 24, sgn) for j in range(31)] for i in range(25)]
@@ -1311,13 +1314,15 @@ def make_knight(bpy, name="knight"):
             gold.grid([[tp(e * (1 - 0.13 * j / 2), 0.546 + (0.985 - 0.546) * i / 20) for j in range(3)]
                        for i in range(21)], out=lambda p, s=sgn: Vector((0, -s, 0)))
     # ---------------- helmet -------------------------------------------------
-    HC = Vector((0, 0.006, 1.745))
+    HC = Vector((0, 0.006, 1.705))
     HR = (0.104, 0.122, 0.128)
 
     def helm_pt(th, phi, scale=1.0, extra=0.0):
         # th polar from top, phi 0 = front (-Y)
         comb = 0.010 * math.exp(-((math.sin(phi) * math.sin(th)) / 0.05) ** 2) * (1 - _ss(0.6, 1.2, th))
-        rx, ry, rz = HR[0] * scale + extra + comb, HR[1] * scale + extra + comb, HR[2] * scale + extra + comb
+        fl = 1.0 + 0.38 * _ss(math.radians(108), math.radians(140), th)
+        rx, ry = (HR[0] * scale + extra + comb) * fl, (HR[1] * scale + extra + comb) * fl
+        rz = HR[2] * scale + extra + comb
         return HC + Vector((rx * math.sin(th) * math.sin(phi), -ry * math.sin(th) * math.cos(phi),
                             rz * math.cos(th)))
 
@@ -1343,9 +1348,9 @@ def make_knight(bpy, name="knight"):
                 phi = math.radians(-84 + 168 * j / 36)
                 e = 0.012 + 0.002 * math.cos(phi)
                 if snout:
-                    tz = (math.degrees(th) - 100.0) / 16.0
-                    e += 0.030 * math.exp(-(phi / 0.62) ** 2) * math.exp(-tz * tz)
-                    e += 0.004 * math.exp(-(phi / 0.07) ** 2) * math.exp(-tz * tz * 0.3)
+                    tz = (math.degrees(th) - 106.0) / 18.0
+                    e += 0.040 * math.exp(-(abs(phi) / 0.55) ** 1.3) * math.exp(-tz * tz)
+                    e += 0.005 * math.exp(-(phi / 0.07) ** 2) * math.exp(-tz * tz * 0.3)
                 else:
                     e += 0.006 * math.exp(-(phi / 0.5) ** 2) * _ss(52, 75, math.degrees(th))
                     e += 0.003 * math.exp(-(phi / 0.06) ** 2)
@@ -1362,8 +1367,8 @@ def make_knight(bpy, name="knight"):
         for r_ in range(2):
             th = math.radians(100 + 6 * k)
             phi = -math.radians(28 + 7 * r_)
-            tz = (math.degrees(th) - 100.0) / 16.0
-            e = 0.012 + 0.030 * math.exp(-(phi / 0.62) ** 2) * math.exp(-tz * tz) + 0.0012
+            tz = (math.degrees(th) - 106.0) / 18.0
+            e = 0.012 + 0.040 * math.exp(-(abs(phi) / 0.55) ** 1.3) * math.exp(-tz * tz) + 0.0012
             p = helm_pt(th, phi, 1.0, e)
             _rivet(dark, p, p - HC, r=0.0022, h=0.0003, seg=8)
     # rim + void
@@ -1376,19 +1381,20 @@ def make_knight(bpy, name="knight"):
     _tube(brass, [base + Vector((0, 0.004 * i, 0.007 * i)) for i in range(5)],
           lambda t, th: (0.008 - 0.002 * t, 0.008 - 0.002 * t), up0=Vector((0, 1, 0)), nr=12, cap_end=True)
     top = base + Vector((0, 0.016, 0.028))
-    for k in range(9):
-        sp = (k - 4) / 4.0
+    for k in range(13):
+        sp = (k - 6) / 6.0
+        lv = 0.85 + 0.15 * math.cos(k * 2.3)
         pts = []
         for i in range(16):
-            t = i / 15
-            pts.append(top + Vector((sp * 0.05 * t, 0.10 * t + 0.16 * t * t, 0.13 * t - 0.20 * t * t
-                                     - 0.02 * abs(sp) * t)))
-        _tube(plume, pts, lambda t, th, sp=sp: (0.010 * math.sin(math.pi * (0.1 + 0.9 * t)) + 0.002,
-                                                 0.0025 + 0.002 * (1 - t)),
+            t = i / 15 * lv
+            pts.append(top + Vector((sp * 0.045 * t, 0.07 * t + 0.10 * t * t, 0.10 * t - 0.14 * t * t
+                                     - 0.03 * abs(sp) * t + 0.01 * (k % 2) * t)))
+        _tube(plume, pts, lambda t, th, sp=sp: (0.013 * math.sin(math.pi * (0.12 + 0.88 * t)) + 0.002,
+                                                 0.003 + 0.002 * (1 - t)),
               up0=Vector((-sp * 0.3, 0, 1)), nr=8, cap_end=True)
 
     # ---------------- sword at the left hip --------------------------------
-    _sword(mbs, Vector((0.128, -0.130, 0.905)), Vector((0.10, -0.07, -1.0)))
+    _sword(mbs, Vector((0.128, -0.130, 0.905)), Vector((0.10, -0.02, -1.0)))
     # hanger strap from belt to locket
     leather.grid([[Vector((0.128 + 0.012 * (j - 1), -0.104 - 0.006 * i, 0.925 - 0.012 * i))
                    for j in range(3)] for i in range(3)], out=lambda p: Vector((0, -1, 0)))
