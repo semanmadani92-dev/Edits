@@ -475,7 +475,7 @@ def _leather_fn(g, m):
     vec = tc.outputs["Object"]
     big = g.noise(vec, 14.0, 4.0, 0.6)
     scuff = g.noise(vec, 40.0, 5.0, 0.65)
-    col = g.mix(g.remap(big, 0.3, 0.7), (0.028, 0.019, 0.014, 1), (0.062, 0.040, 0.026, 1))
+    col = g.mix(g.remap(big, 0.3, 0.7), (0.040, 0.025, 0.016, 1), (0.090, 0.056, 0.034, 1))
     col = g.mix(g.math("MULTIPLY", g.remap(scuff, 0.58, 0.72), 0.6), col, (0.11, 0.075, 0.05, 1))
     rough = g.math("ADD", 0.5, g.math("MULTIPLY", g.remap(scuff, 0.3, 0.7), 0.2))
     grain = g.n("ShaderNodeTexVoronoi", Scale=1100.0)
@@ -737,7 +737,7 @@ def _build_hand(bpy, hand, parent, prefix, vamb_len=0.34):
     spans = [(0.000, 0.031), (0.024, 0.049), (0.042, 0.067), (0.060, 0.085)]
     for i, (a0, a1) in enumerate(spans):
         off = 0.0035 + (4 - i) * 0.0011
-        thl = -1.05 if a0 < 0.05 else -1.35
+        thl = -1.62 + 0.10 * i
         thr = 1.75
         rows = []
         nvv, nuu = 6, 30
