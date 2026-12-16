@@ -15,6 +15,7 @@ ENTRY = 1.9                              # the rise you step out onto (eye heigh
 TOWERS = [(-38, 108, 20), (-15, 112, 16), (-6, 110, 19), (1, 118, 34)]
 TREE = (20.0, 165.0)                     # the bearing of the Erdtree, seen from the rise
 ERD_DIST, ERD_SCALE = 2400.0, 15.0
+ERD_GLOW, ERD_AURA = 0.9, 1.0              # how strongly the crown's light bleeds out / the wide golden aura
 ERD_INDEX = 7                            # object pass index of the tree (compositor haze/aura)       # it stands this far out, scaled up, rising from behind the hills
 CLIFF = (48.0, 135.0, 14.0)
 RUIN_Y, RUIN_X0, RUIN_X1 = 110.0, -46.0, 6.0
@@ -707,8 +708,8 @@ def compositor(bpy, sc, haze=(0.95, 0.82, 0.6)):
             idm.inputs[k].default_value = True
     L.new(rl.outputs["Object Index"], idm.inputs[0])
     keep = N.new("ShaderNodeMath")
-    keep.operation = "MULTIPLY_ADD"                 # 1 - 0.55 * tree
-    keep.inputs[1].default_value, keep.inputs[2].default_value = -0.55, 1.0
+    keep.operation = "MULTIPLY_ADD"                 # 1 - 0.7 * tree
+    keep.inputs[1].default_value, keep.inputs[2].default_value = -0.7, 1.0
     L.new(idm.outputs[0], keep.inputs[0])
     mm3 = N.new("ShaderNodeMath")
     mm3.operation = "MULTIPLY"
@@ -729,7 +730,7 @@ def compositor(bpy, sc, haze=(0.95, 0.82, 0.6)):
     tint.inputs[7].default_value = (1.0, 0.72, 0.26, 1)
     aura = N.new("ShaderNodeMix")
     aura.data_type, aura.blend_type = "RGBA", "ADD"
-    aura.inputs["Factor"].default_value = 0.55
+    aura.inputs["Factor"].default_value = ERD_AURA
     gold = N.new("ShaderNodeMix")                   # grade the tree itself toward warm gold
     gold.data_type, gold.blend_type = "RGBA", "MULTIPLY"
     gm = N.new("ShaderNodeMath")
@@ -741,7 +742,32 @@ def compositor(bpy, sc, haze=(0.95, 0.82, 0.6)):
     gold.inputs[7].default_value = (1.0, 0.86, 0.46, 1)
     L.new(gold.outputs[2], aura.inputs[6])
     L.new(tint.outputs[2], aura.inputs[7])
-    img = aura.outputs[2]
+    # inner glow: the tree's own light bleeding out of the crown (blur of the tree pixels only)
+    only = N.new("ShaderNodeMix")
+    only.data_type, only.blend_type = "RGBA", "MULTIPLY"
+    L.new(idm.outputs[0], only.inputs["Factor"])
+    L.new(gold.outputs[2], only.inputs[6])
+    only.inputs[7].default_value = (0, 0, 0, 1)
+    keepc = N.new("ShaderNodeMix")                  # tree pixels, black elsewhere
+    keepc.data_type, keepc.blend_type = "RGBA", "SUBTRACT"
+    keepc.inputs["Factor"].default_value = 1.0
+    L.new(gold.outputs[2], keepc.inputs[6])
+    L.new(only.outputs[2], keepc.inputs[7])
+    ib = N.new("CompositorNodeBlur")
+    ri = 0.045 * sc.render.resolution_x * sc.render.resolution_percentage / 100
+    ib.inputs["Size"].default_value = (ri, ri)
+    L.new(keepc.outputs[2], ib.inputs[0])
+    ig = N.new("ShaderNodeMix")
+    ig.data_type, ig.blend_type = "RGBA", "MULTIPLY"
+    ig.inputs["Factor"].default_value = 1.0
+    L.new(ib.outputs[0], ig.inputs[6])
+    ig.inputs[7].default_value = (1.0, 0.78, 0.36, 1)
+    glow = N.new("ShaderNodeMix")
+    glow.data_type, glow.blend_type = "RGBA", "ADD"
+    glow.inputs["Factor"].default_value = ERD_GLOW
+    L.new(aura.outputs[2], glow.inputs[6])
+    L.new(ig.outputs[2], glow.inputs[7])
+    img = glow.outputs[2]
 
     def glare(src, kind, **kw):
         g = N.new("CompositorNodeGlare")
@@ -899,7 +925,7 @@ def build_land(bpy, sc, quality="final", with_tree=True):
     if with_tree:
         try:
             import erdtree
-            erdtree.LEAF_GLOW, erdtree.MOTE_GLOW = 2.2, 4.0
+            erdtree.LEAF_GLOW, erdtree.MOTE_GLOW = 2.8, 6.0
             erdtree.LEAF_EMIT = (1.0, 0.42, 0.05)                 # deep gold: bright light washes toward white      # bright enough to shine gold through 2 km of haze
             before = set(bpy.data.objects)
             far_erdtree(bpy, erdtree.build_erdtree(bpy, base=(0.0, 0.0, 0.0), seed=7))
