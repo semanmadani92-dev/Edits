@@ -741,6 +741,7 @@ def main():
     import mathutils
     cam_data = bpy.data.cameras.new("cam")
     cam_data.sensor_fit = "VERTICAL"
+    cam_data.clip_end = 8000.0                # the far hills and the Erdtree stand kilometres out
     cam = bpy.data.objects.new("cam", cam_data)
     sc.collection.objects.link(cam)
     sc.camera = cam

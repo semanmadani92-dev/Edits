@@ -13,7 +13,9 @@ PH = Path(__file__).parent / "assets" / "polyhaven"
 Y0, Y1, XW = 40.8, 230.0, 90.0          # terrain extent (m)
 ENTRY = 1.9                              # the rise you step out onto (eye height there = canvas centre 3.6 m)
 TOWERS = [(-38, 108, 20), (-15, 112, 16), (-6, 110, 19), (1, 118, 34)]
-TREE = (20.0, 165.0)
+TREE = (20.0, 165.0)                     # the bearing of the Erdtree, seen from the rise
+ERD_DIST, ERD_SCALE = 2400.0, 15.0
+ERD_INDEX = 7                            # object pass index of the tree (compositor haze/aura)       # it stands this far out, scaled up, rising from behind the hills
 CLIFF = (48.0, 135.0, 14.0)
 RUIN_Y, RUIN_X0, RUIN_X1 = 110.0, -46.0, 6.0
 POND = (9.5, 61.0, 4.6, 3.0)             # centre x, y and radii
@@ -693,10 +695,53 @@ def compositor(bpy, sc, haze=(0.95, 0.82, 0.6)):
     mm2.operation = "MULTIPLY"
     mm2.inputs[1].default_value = 0.6
     L.new(mm.outputs[0], mm2.inputs[0])
-    L.new(mm2.outputs[0], hz.inputs["Factor"])
+    # the Erdtree (object index ERD_INDEX) keeps more of its own colour through the haze ...
+    sc.view_layers[0].use_pass_object_index = True
+    idm = N.new("CompositorNodeIDMask")
+    if "Index" in idm.inputs:
+        idm.inputs["Index"].default_value = ERD_INDEX
+    else:
+        idm.index = ERD_INDEX
+    for k in ("Anti-Alias", "Anti-Aliasing"):
+        if k in idm.inputs:
+            idm.inputs[k].default_value = True
+    L.new(rl.outputs["Object Index"], idm.inputs[0])
+    keep = N.new("ShaderNodeMath")
+    keep.operation = "MULTIPLY_ADD"                 # 1 - 0.55 * tree
+    keep.inputs[1].default_value, keep.inputs[2].default_value = -0.55, 1.0
+    L.new(idm.outputs[0], keep.inputs[0])
+    mm3 = N.new("ShaderNodeMath")
+    mm3.operation = "MULTIPLY"
+    L.new(mm2.outputs[0], mm3.inputs[0])
+    L.new(keep.outputs[0], mm3.inputs[1])
+    L.new(mm3.outputs[0], hz.inputs["Factor"])
     L.new(ao.outputs["Image"], hz.inputs[6])
     hz.inputs[7].default_value = (*haze, 1)
-    img = hz.outputs[2]
+    # ... and a wide golden aura glows around it, over the sky and the hills in front
+    ab = N.new("CompositorNodeBlur")
+    r = 0.22 * sc.render.resolution_x * sc.render.resolution_percentage / 100   # same look at any size
+    ab.inputs["Size"].default_value = (r, r)
+    L.new(idm.outputs[0], ab.inputs[0])
+    tint = N.new("ShaderNodeMix")
+    tint.data_type, tint.blend_type = "RGBA", "MULTIPLY"
+    tint.inputs["Factor"].default_value = 1.0
+    L.new(ab.outputs[0], tint.inputs[6])
+    tint.inputs[7].default_value = (1.0, 0.72, 0.26, 1)
+    aura = N.new("ShaderNodeMix")
+    aura.data_type, aura.blend_type = "RGBA", "ADD"
+    aura.inputs["Factor"].default_value = 0.55
+    gold = N.new("ShaderNodeMix")                   # grade the tree itself toward warm gold
+    gold.data_type, gold.blend_type = "RGBA", "MULTIPLY"
+    gm = N.new("ShaderNodeMath")
+    gm.operation = "MULTIPLY"
+    gm.inputs[1].default_value = 0.5
+    L.new(idm.outputs[0], gm.inputs[0])
+    L.new(gm.outputs[0], gold.inputs["Factor"])
+    L.new(hz.outputs[2], gold.inputs[6])
+    gold.inputs[7].default_value = (1.0, 0.86, 0.46, 1)
+    L.new(gold.outputs[2], aura.inputs[6])
+    L.new(tint.outputs[2], aura.inputs[7])
+    img = aura.outputs[2]
 
     def glare(src, kind, **kw):
         g = N.new("CompositorNodeGlare")
@@ -770,6 +815,78 @@ def mix_collection(bpy, name, colls):
     return c
 
 
+def far_erdtree(bpy, objs, view=(0.0, 48.0)):
+    """Move the tree out into the distance (ERD_DIST along the TREE bearing) and scale it up, so it stands
+    over the hills in the aerial haze like a far-off landmark instead of a nearby object. Its trunk glows a
+    deeper gold, a soft halo hangs behind the crown, and it lights nothing but itself (it still shades itself)."""
+    dx, dy = TREE[0] - view[0], TREE[1] - view[1]
+    n = math.hypot(dx, dy)
+    ux, uy = dx / n, dy / n
+    base = (view[0] + ux * ERD_DIST, view[1] + uy * ERD_DIST, -40.0)
+    root = bpy.data.objects.new("Erdtree_far", None)
+    bpy.context.scene.collection.objects.link(root)
+    root.location = base
+    root.scale = (ERD_SCALE,) * 3
+    root.rotation_euler[2] = math.atan2(uy, ux) - math.pi / 2     # crown spread across the view
+    for o in objs:
+        o.parent = root
+        o.visible_diffuse = o.visible_glossy = o.visible_transmission = o.visible_volume_scatter = False
+        o.pass_index = ERD_INDEX
+    # trunk: more inner glow so it reads gold through the haze, not white
+    bark = bpy.data.materials.get("erdtree_bark")
+    if bark:
+        for nd in bark.node_tree.nodes:
+            if nd.type == "BSDF_PRINCIPLED":
+                nd.inputs["Emission Color"].default_value = (1.0, 0.5, 0.12, 1)
+            elif nd.type == "MATH" and nd.operation == "MULTIPLY_ADD" and abs(nd.inputs[2].default_value - 0.04) < 1e-6:
+                nd.inputs[1].default_value, nd.inputs[2].default_value = 2.0, 1.0
+    # halo: a camera-facing card behind the crown with a soft radial golden glow
+    w, h = 260.0 * ERD_SCALE, 190.0 * ERD_SCALE
+    me = bpy.data.meshes.new("erd_halo")
+    me.from_pydata([(-w / 2, 0, -h / 2), (w / 2, 0, -h / 2), (w / 2, 0, h / 2), (-w / 2, 0, h / 2)], [], [(0, 1, 2, 3)])
+    me.uv_layers.new()
+    for i, uv in enumerate([(0, 0), (1, 0), (1, 1), (0, 1)]):
+        me.uv_layers[0].data[i].uv = uv
+    halo = bpy.data.objects.new("Erdtree_halo", me)
+    bpy.context.scene.collection.objects.link(halo)
+    halo.location = (base[0] + ux * 90 * ERD_SCALE, base[1] + uy * 90 * ERD_SCALE, base[2] + 70 * ERD_SCALE)
+    halo.rotation_euler[2] = math.atan2(uy, ux) - math.pi / 2
+    for a in ("visible_diffuse", "visible_glossy", "visible_transmission", "visible_volume_scatter", "visible_shadow"):
+        setattr(halo, a, False)
+    m = bpy.data.materials.new("erd_halo")
+    m.use_nodes = True
+    N, L = m.node_tree.nodes, m.node_tree.links
+    N.clear()
+    out = N.new("ShaderNodeOutputMaterial")
+    tc = N.new("ShaderNodeTexCoord")
+    mp = N.new("ShaderNodeMapping")
+    mp.inputs["Location"].default_value = (-1.0, -1.0, 0)
+    mp.inputs["Scale"].default_value = (2.0, 2.0, 1)
+    L.new(tc.outputs["UV"], mp.inputs["Vector"])
+    gr = N.new("ShaderNodeTexGradient")
+    gr.gradient_type = "SPHERICAL"
+    L.new(mp.outputs["Vector"], gr.inputs["Vector"])
+    pw = N.new("ShaderNodeMath")
+    pw.operation = "POWER"
+    pw.inputs[1].default_value = 1.4
+    L.new(gr.outputs["Fac"], pw.inputs[0])
+    em = N.new("ShaderNodeEmission")
+    em.inputs["Color"].default_value = (1.0, 0.5, 0.12, 1)
+    em.inputs["Strength"].default_value = 4.0
+    tr = N.new("ShaderNodeBsdfTransparent")
+    mx = N.new("ShaderNodeMixShader")
+    pm = N.new("ShaderNodeMath")
+    pm.operation = "MULTIPLY"
+    pm.inputs[1].default_value = 0.7
+    L.new(pw.outputs[0], pm.inputs[0])
+    L.new(pm.outputs[0], mx.inputs["Fac"])
+    L.new(tr.outputs[0], mx.inputs[1])
+    L.new(em.outputs[0], mx.inputs[2])
+    L.new(mx.outputs[0], out.inputs["Surface"])
+    me.materials.append(m)
+    return root
+
+
 def build_land(bpy, sc, quality="final", with_tree=True):
     """Build everything beyond the end wall. Returns {"sun": unit sun direction, "beams": sun-beam glare node}."""
     rnd = random.Random(11)
@@ -782,7 +899,13 @@ def build_land(bpy, sc, quality="final", with_tree=True):
     if with_tree:
         try:
             import erdtree
-            erdtree.build_erdtree(bpy, base=(TREE[0], TREE[1], ground_z(*TREE)), seed=7)
+            erdtree.LEAF_GLOW, erdtree.MOTE_GLOW = 2.2, 4.0
+            erdtree.LEAF_EMIT = (1.0, 0.42, 0.05)                 # deep gold: bright light washes toward white      # bright enough to shine gold through 2 km of haze
+            before = set(bpy.data.objects)
+            far_erdtree(bpy, erdtree.build_erdtree(bpy, base=(0.0, 0.0, 0.0), seed=7))
+            for o in set(bpy.data.objects) - before:        # leaf variants too: instances keep their own index
+                if o.name != "Erdtree_halo":
+                    o.pass_index = ERD_INDEX
         except ImportError:
             print("erdtree.py not found: no tree")
     # trees
