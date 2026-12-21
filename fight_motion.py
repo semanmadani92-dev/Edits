@@ -19,6 +19,7 @@ from painting_land import ground_z
 
 HERE = Path(__file__).resolve().parent
 FPS = 30
+SUB = 4                         # samples per frame while solving
 T0 = 55.8                       # the walk ends here; tau = film time - T0
 DUR = 29.2
 CAM0 = np.array([0.2, 49.16])   # last camera position of the walk
@@ -77,6 +78,30 @@ def smooth_rot(M, s):
     return R.from_quat(norm(gaussian_filter1d(q, s, axis=0))).as_matrix()
 
 
+def follow(raw, axis, rate, dt):
+    """A direction square to `axis` that chases `raw` without ever snapping: carried along as the axis turns, then
+    rolled towards the target at most `rate` degrees per second. A short (ill-defined) raw vector pulls only weakly."""
+    out = np.empty_like(raw)
+    e = perp(raw[0], axis[0])
+    top = math.radians(rate) * dt
+    vel = 0.0
+    for i in range(len(raw)):
+        a = axis[i]
+        e = e - a * (e @ a)
+        e = e / (math.sqrt(e @ e) + 1e-12)
+        v = raw[i] - a * (raw[i] @ a)
+        m = math.sqrt(v @ v)
+        want = 0.0
+        if m > 1e-6:
+            c = np.array([a[1] * e[2] - a[2] * e[1], a[2] * e[0] - a[0] * e[2], a[0] * e[1] - a[1] * e[0]])
+            want = max(-top, min(top, math.atan2(v @ c, v @ e) * min(1.0, 14 * dt) * min(1.0, m / .45)))
+        vel += (want - vel) * min(1.0, 30 * dt)          # eased, so the roll starts and stops softly
+        if m > 1e-6:
+            e = e * math.cos(vel) + c * math.sin(vel)
+        out[i] = e
+    return out
+
+
 # ------------------------------------------------------------------ motion capture -> poses in the knight's own frame
 class Clip:
     """Poses (origin on the ground between the feet, facing -Y) sampled at any clip time."""
@@ -118,7 +143,8 @@ class Clip:
             w = np.clip(g / 0.2, 0, 1) ** 3 + 1e-3                  # trust the direction when the hands are apart
             self.blade = norm(gaussian_filter1d(v / g * w, 5, axis=0) / gaussian_filter1d(w, 5, axis=0))
             fore = 0.5 * (h[1] + h[-1]) - 0.5 * (elb[1] + elb[-1])
-            self.edge = perp(gaussian_filter1d(norm(fore), 6, axis=0), self.blade)
+            f = gaussian_filter1d(norm(fore), 6, axis=0)
+            self.edge = follow(f - self.blade * np.sum(f * self.blade, -1, keepdims=True), self.blade, 420, b.dt)
             self.guard = 0.5 * (self.hand[1] + self.hand[-1]) + self.blade * 0.14
 
     def at(self, arr, m):
@@ -146,19 +172,21 @@ def ik2(a, c, l1, l2, pole):
 
 def hand_frames(side, blade, edge, fore):
     """Closed gauntlet on the hilt: rigid along the blade, free to roll a little towards the forearm (wrist -> elbow)."""
-    zz = perp(0.55 * perp(fore, blade) - 0.45 * edge, blade)
+    f = norm(fore)
+    zz = follow(1.1 * (f - blade * np.sum(f * blade, -1, keepdims=True)) - 0.9 * edge, blade, 420, 1 / (FPS * SUB))
     xx = blade * (1 if side > 0 else -1)            # side +1 = left hand
     H = np.stack([xx, np.cross(zz, xx), zz], -1)
     # a real grip lies diagonally in the palm: let the hand tip towards the forearm by up to 38 degrees
     f = norm(fore)
     ax = np.cross(zz, f)
+    ax = ax + np.cross(blade, zz) * 1e-6
     ang = np.arccos(np.clip(np.sum(zz * f, -1), -1, 1))
     lim = math.radians(38)
     turn_ = lim * np.tanh(ang * .8 / lim)
     return R.from_rotvec(norm(ax) * turn_[:, None]).as_matrix() @ H
 
 
-def solve_arms(sho, guard, blade, edge, poles, grips, free=None, gw=None):
+def solve_arms(sho, guard, blade, edge, poles, grips, free=None, gw=None, out_dir=None):
     """Wrists, elbows and frames of both arms holding a sword (free/gw: other wrist targets and the grip weight)."""
     out = {}
     for s in (-1, 1):
@@ -173,7 +201,7 @@ def solve_arms(sho, guard, blade, edge, poles, grips, free=None, gw=None):
             e, w = ik2(sho[s], w, UP, FORE, poles[s])
             fore = norm(e - w)
         if gw is not None:                          # an open arm: the hand simply follows the forearm
-            Hf = frame(z=norm(e - w), y=norm(poles[s] * 0.3 + np.array([0, 0, 1.0])))
+            Hf = frame(z=norm(e - w), y=out_dir * s)     # knuckles outwards, thumb forward
             H = slerp(Hf, H, gw[s])
         zu, zf = norm(sho[s] - e), norm(e - w)
         pol = perp(e - 0.5 * (sho[s] + w), norm(w - sho[s]))
@@ -192,7 +220,6 @@ def spring(hits, t, freq=3.2, damp=5.5):
 
 
 # ------------------------------------------------------------------ the fight
-SUB = 4                                                      # samples per frame while solving
 
 
 def yawm(a):
@@ -626,8 +653,8 @@ def choreograph():
         hip = pelw + np.einsum("nij,j->ni", Rpw, np.array(HIP) * [s, 1, 1] - PELV)
         toe = -fR[s][..., 1] * .7 - Rpw[..., 1] * .5 + Rpw[..., 0] * (.12 * s)
         knee, an = ik2(hip, ank[s], .400, .440, toe)
-        x = -toe
-        th, sh = frame(z=norm(hip - knee), y=x), frame(z=norm(knee - an), y=x)
+        x = Rpw[..., 0] * .6 + fR[s][..., 0] * .4            # the knee is a hinge: its axis points sideways, whatever the leg does
+        th, sh = frame(z=norm(hip - knee), x=x), frame(z=norm(knee - an), x=x)
         parts[f"E_thigh{n_}"], parts[f"E_shin{n_}"] = (hip, th), (knee, sh)
         parts[f"E_knee{n_}"] = (knee, slerp(th, sh, np.full(n, .5)))
         parts[f"E_tasset{n_}"] = (pelw + np.einsum("nij,j->ni", Rpw, np.array([.12 * s, -.08, .895]) - PELV), slerp(Rpw, th, np.full(n, .62)))
@@ -637,7 +664,7 @@ def choreograph():
     # left hand off the hilt while he walks
     free = {s: sho[s] + np.einsum("nij,j->ni", Rcw, np.array([.07 * s, -.10, -.50])) - np.outer(sway * (-.13), np.r_[U, 0]) for s in (-1, 1)}
     gwL = 1 - smooth01((t - 3.15) / .55) * (1 - smooth01((t - 6.55) / .75))
-    arms = solve_arms(sho, gw_, Rsww[..., 2], Rsww[..., 0], polE, GSW["grips"], free, {-1: np.ones(n), 1: gwL})
+    arms = solve_arms(sho, gw_, Rsww[..., 2], Rsww[..., 0], polE, GSW["grips"], free, {-1: np.ones(n), 1: gwL}, Rcw[..., 0])
     for s in (-1, 1):
         for k, v in arms[s].items():
             parts[f"E_{k}{'L' if s > 0 else 'R'}"] = v
@@ -647,7 +674,7 @@ def choreograph():
     polP = {s: np.einsum("nij,j->ni", B, norm(np.array([-.75 * s, -.65, -.10]))) for s in (-1, 1)}
     freeP = {s: borg + np.einsum("nij,j->ni", B, np.array([-.22 * s, -.80, .12])) for s in (-1, 1)}
     gwP = smooth01((t - 4.75) / .7) * (1 - smooth01((t - 22.0) / .9))
-    armsP = solve_arms(shoP, our_g, ourR[..., 2], ourR[..., 0], polP, LSW["grips"], freeP, {-1: np.ones(n), 1: gwP})
+    armsP = solve_arms(shoP, our_g, ourR[..., 2], ourR[..., 0], polP, LSW["grips"], freeP, {-1: np.ones(n), 1: gwP}, -br)
     for s in (-1, 1):
         for k, v in armsP[s].items():
             parts[f"P_{k}{'L' if s > 0 else 'R'}"] = v
@@ -655,6 +682,20 @@ def choreograph():
     parts["cam"] = (eye, camR)
     eyes = track([(0, 0), (2.45, 0), (2.9, 1), (20.5, 1), (21.2, .8), (22.2, .5), (23.4, 0), (29.2, 0)], t)
     return {"t": t, "parts": parts, "fov": fov, "contacts": contacts, "steps": steps, "eyes": eyes, "root": root, "face": face, "SUB": SUB}
+
+
+def check_smooth(D, limit=62):
+    """No part may change its turning speed by more than `limit` degrees per frame between two film frames."""
+    ok = True
+    for k, (p, M) in D["parts"].items():
+        M = M[::SUB]
+        w = np.degrees(R.from_matrix(np.swapaxes(M[:-1], -1, -2) @ M[1:]).magnitude())
+        d = np.abs(np.diff(w))
+        if d.max() > limit * .5:
+            i = int(d.argmax())
+            print(f"  fastest change {k:10s} {d[i]:.0f} deg at {(i + 1) / FPS:.2f}s (turning {w.max():.0f} deg/frame)")
+        ok &= d.max() < limit
+    return ok
 
 
 def bake(D, path):
@@ -742,6 +783,7 @@ if __name__ == "__main__":
         if c["kind"] != "slide":
             print(f"{c['t']:.2f} {c['kind']:7s} at {c['p'].round(2)} {c['ours']:.2f} m along our blade")
     print(len(D["steps"]), "steps")
+    print("smooth:", check_smooth(D))
     bake(D, HERE / "fight_cache.npz")
     if len(sys.argv) > 1:
         a, b = (float(v) for v in sys.argv[2].split("-")) if len(sys.argv) > 2 else (0, DUR)
