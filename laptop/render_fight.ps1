@@ -54,12 +54,21 @@ function Set-Awake([bool]$On) {                           # like a video player:
   [void][EditsRender.Power]::SetThreadExecutionState($flags)
 }
 
-function Test-OnBattery {
-  if (-not $IsWin) { return $false }
+# Empty text = fine to render. A charger that is too weak lets the battery sink even while plugged in: then rest and recharge.
+$script:Resting = $false
+function Get-PowerProblem {
+  if (-not $IsWin) { return '' }
   try {
     Add-Type -AssemblyName System.Windows.Forms
-    return ([System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus.ToString() -eq 'Offline')
-  } catch { return $false }
+    $s = [System.Windows.Forms.SystemInformation]::PowerStatus
+    $pct = [int](100 * $s.BatteryLifePercent)
+    if ($s.PowerLineStatus.ToString() -eq 'Offline') { return 'plug the charger in and it carries on by itself' }
+    if ($s.BatteryChargeStatus.ToString() -match 'NoSystemBattery|Unknown') { return '' }
+    if ($pct -lt 25) { $script:Resting = $true }
+    if ($pct -ge 60) { $script:Resting = $false }
+    if ($script:Resting) { return "the charger cannot keep up, recharging to 60 % first (now $pct %)" }
+    return ''
+  } catch { return '' }
 }
 
 function Get-Download([string]$Url, [string]$Path) {      # to a temporary name first, so half a download never counts
@@ -192,7 +201,7 @@ function Invoke-Frames([string]$Dir, [int[]]$Frames, [string[]]$Quality) {
     $missing = Get-Missing $Dir $Frames
     if ($missing.Count -eq 0) { return }
     Test-Stop
-    while (Test-OnBattery) { Write-Status "PAUSED: plug the charger in and it carries on by itself ($($Frames.Count - $missing.Count) of $($Frames.Count) frames done)"; Test-Stop; Start-Sleep -Seconds 30 }
+    while ($why = Get-PowerProblem) { Write-Status "PAUSED: $why ($($Frames.Count - $missing.Count) of $($Frames.Count) frames done)"; Test-Stop; Start-Sleep -Seconds 30 }
     $free = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Dir))).AvailableFreeSpace / 1GB
     if ($free -lt 8) { throw ('Only {0:N1} GB free on the disk; 8 GB are needed.' -f $free) }
     $chunk = @($missing | Select-Object -First $ChunkSize)
@@ -219,7 +228,7 @@ function Invoke-Frames([string]$Dir, [int[]]$Frames, [string[]]$Quality) {
         } else { $msg += "`r`nloading the scene" }
         Write-Status "$msg`r`ngraphics card: $(Get-GpuLine)"
         if (Test-Path -LiteralPath $StopFile) { $why = 'stop'; break }
-        if (Test-OnBattery) { $why = 'battery'; break }
+        if (Get-PowerProblem) { $why = 'battery'; break }
         if (((Get-Date) - $lastNew).TotalMinutes -gt $HangMinutes) { $why = 'hang'; break }
       }
     } finally {
