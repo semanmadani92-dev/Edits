@@ -207,7 +207,36 @@ def gz(p):
     return np.array([ground_z(x, y) for x, y in p[:, :2]])
 
 
+# The battle track ("Black Knight", 90 BPM) slams in on the first clash; every later blow is moved onto its beat grid:
+# (time as choreographed, half beats after the first clash). The whole scene is retimed smoothly, never cut.
+BEAT, CLASH1 = 0.666, 8.30
+ON_BEAT = [(9.42, 4), (11.73, 10), (12.75, 13), (13.65, 16), (14.95, 20), (16.80, 26), (18.95, 32), (19.45, 34), (20.55, 38)]
+
+
 def solve():
+    return retime(choreograph())
+
+
+def retime(D):
+    old = np.array([0, 5.0, CLASH1] + [a for a, _ in ON_BEAT] + [23.5, DUR])
+    new = np.array([0, 5.0, CLASH1] + [CLASH1 + k * BEAT / 2 for _, k in ON_BEAT] + [23.75, DUR])
+    to_old, to_new = PchipInterpolator(new, old), PchipInterpolator(old, new)
+    t = D["t"]
+    x = np.clip(to_old(t), 0, t[-1]) / t[1]
+    i = np.minimum(x.astype(int), len(t) - 2)
+    f = x - i
+    lerp = lambda a: a[i] * (1 - f).reshape((-1,) + (1,) * (a.ndim - 1)) + a[i + 1] * f.reshape((-1,) + (1,) * (a.ndim - 1))
+    D["parts"] = {k: (lerp(p), slerp(M[i], M[i + 1], f)) for k, (p, M) in D["parts"].items()}
+    for k in ("fov", "eyes", "root", "face"):
+        D[k] = lerp(D[k])
+    for c in D["contacts"]:
+        c["t"] = float(to_new(c["t"]))
+    D["steps"] = [(float(to_new(a)), b, p) for a, b, p in D["steps"]]
+    D["to_new"] = to_new
+    return D
+
+
+def choreograph():
     n = int(round(DUR * FPS)) * SUB + 1
     t = np.arange(n) / (FPS * SUB)
     sg = FPS * SUB                                           # samples per second
@@ -509,8 +538,8 @@ def solve():
     for q, tc in enumerate(bind):
         i = int(round(tc * sg))
         f = (tc - bind[0]) / (bind[-1] - bind[0])
-        u = .40 - .20 * smooth01(np.array(f)) + .02 * math.sin(f * 14)
-        h = np.array([-.17, -.20, .46]) * (1 - f) + np.array([-.13, -.20, .43]) * f + B[i].T @ (jit[i] * .0025)
+        u = .21 - .08 * smooth01(np.array(f)) + .02 * math.sin(f * 14)
+        h = np.array([-.12, -.25, .45]) * (1 - f) + np.array([-.08, -.25, .42]) * f + B[i].T @ (jit[i] * .0025)
         c = toB(i, eb(i, u))
         v = eb(int(14.95 * sg), .7) - eb(int(14.95 * sg) - 3, .7)
         key(tc, h, c - h, B[i].T @ -norm(v))
@@ -625,7 +654,7 @@ def solve():
     parts["P_sword"] = (our_g, ourR)
     parts["cam"] = (eye, camR)
     eyes = track([(0, 0), (2.45, 0), (2.9, 1), (20.5, 1), (21.2, .8), (22.2, .5), (23.4, 0), (29.2, 0)], t)
-    return {"t": t, "parts": parts, "fov": fov, "contacts": contacts, "steps": steps, "eyes": eyes, "root": root, "face": face, "SUB": SUB, "shoE": sho}
+    return {"t": t, "parts": parts, "fov": fov, "contacts": contacts, "steps": steps, "eyes": eyes, "root": root, "face": face, "SUB": SUB}
 
 
 def bake(D, path):
@@ -715,4 +744,5 @@ if __name__ == "__main__":
     print(len(D["steps"]), "steps")
     bake(D, HERE / "fight_cache.npz")
     if len(sys.argv) > 1:
-        preview(D, sys.argv[1])
+        a, b = (float(v) for v in sys.argv[2].split("-")) if len(sys.argv) > 2 else (0, DUR)
+        preview(D, sys.argv[1], t0=a, t1=b)

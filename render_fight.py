@@ -40,6 +40,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
     ap.add_argument("--frames", help="film frames, e.g. 1675-2551 or 1900,2010,2300 (default: all)")
+    ap.add_argument("--frames-file", help="text file with a comma separated frame list (long lists do not fit a command line)")
+    ap.add_argument("--need-gpu", action="store_true", help="stop instead of falling back to the processor")
+    ap.add_argument("--tile", type=int, help="render in tiles of this size to save graphics memory")
     ap.add_argument("--step", type=int, default=1)
     ap.add_argument("--size", default="1080x1920")
     ap.add_argument("--samples", type=int, default=160)
@@ -62,7 +65,8 @@ def main():
     sc.render.engine = "CYCLES"
     cy = sc.cycles
     if a.device == "gpu":
-        use_gpu(bpy, sc)
+        if not use_gpu(bpy, sc) and a.need_gpu:
+            sys.exit(4)
     sc.render.resolution_x, sc.render.resolution_y = (int(v) for v in a.size.split("x"))
     sc.view_settings.view_transform = "AgX"
     looks = [l.identifier for l in bpy.types.ColorManagedViewSettings.bl_rna.properties["look"].enum_items]
@@ -101,6 +105,8 @@ def main():
         cy.denoising_use_gpu = cy.device == "GPU"
     cy.max_bounces, cy.diffuse_bounces, cy.glossy_bounces = 6, 3, 4
     cy.transparent_max_bounces, cy.sample_clamp_indirect, cy.light_sampling_threshold = 16, 8, 0.02
+    if a.tile:
+        cy.use_auto_tile, cy.tile_size = True, a.tile
     cam_data.dof.use_dof = True
     ease = lambda x: max(0.0, min(1.0, x)) ** 2 * (3 - 2 * max(0.0, min(1.0, x)))
     for i in range(n):
@@ -121,11 +127,13 @@ def main():
             gc.sun_beams(land, cam, fov, sc, cam.location, f)
     im = sc.render.image_settings
     im.file_format, im.color_mode, im.compression = "PNG", "RGB", 50
+    if a.frames_file:
+        a.frames = Path(a.frames_file).read_text().strip().strip(",") + ","
     if a.frames and "-" in a.frames:
         x, y = (int(v) for v in a.frames.split("-"))
         todo = list(range(x, y + 1, a.step))
     elif a.frames:
-        todo = [int(v) for v in a.frames.split(",")]
+        todo = [int(v) for v in a.frames.split(",") if v.strip()]
     else:
         todo = list(range(F0, F0 + n, a.step))
     for k, f in enumerate(todo):
