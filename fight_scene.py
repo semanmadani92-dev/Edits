@@ -159,7 +159,7 @@ def add_effects(bpy, sc, D, f0, tmp):
         V0.append(d * sp)
         T0.append(np.full(m, t) + rng.uniform(0, .02 if k != "slide" else .05, m))
         L0.append(rng.gamma(2.5, .13, m) + .08)
-        W0.append(rng.uniform(.0007, .0017, m))
+        W0.append(rng.uniform(.0005, .0012, m))
     P0, V0, T0, L0, W0 = (np.concatenate(a) for a in (P0, V0, T0, L0, W0))
     age = np.clip(tf[:, None] - T0[None], 0, L0[None])
     drag = 1.7
@@ -169,7 +169,7 @@ def add_effects(bpy, sc, D, f0, tmp):
     alive = ((tf[:, None] > T0[None]) & (tf[:, None] < T0[None] + L0[None])).astype(float) * (1 - (age / L0[None]) ** 3)
     v, f = _streaks(pos, vel * .011 + 1e-6, np.broadcast_to(W0, alive.shape), alive)
     hot = rng.uniform(size=len(P0)) < .45
-    cached_mesh(bpy, "sparks", v, f, [_emit(bpy, "spark_gold", (1.0, .42, .10), 90.0), _emit(bpy, "spark_white", (1.0, .72, .36), 170.0)], f0, tmp, smooth=False,
+    cached_mesh(bpy, "sparks", v, f, [_emit(bpy, "spark_gold", (1.0, .40, .09), 34.0), _emit(bpy, "spark_white", (1.0, .66, .30), 60.0)], f0, tmp, smooth=False,
                 mi=[int(h) for h in np.repeat(hot, 6)])
 
     # the flash of light each blow throws on the armour
@@ -184,7 +184,7 @@ def add_effects(bpy, sc, D, f0, tmp):
         o.location = (np.array(p) + (cam - p) * .06 + np.array([0, 0, .02])).tolist()
         o.visible_camera = False
         i = int(math.ceil(t * fps - 1e-6))
-        for a, e in ((-1, 0), (0, 26 * pw), (1, 11 * pw), (2, 4 * pw), (4, 0)):
+        for a, e in ((-1, 0), (0, 9 * pw), (1, 5 * pw), (2, 2 * pw), (4, 0)):
             l.energy = float(e)
             l.keyframe_insert("energy", frame=f0 + i + a)
 
@@ -315,6 +315,35 @@ def add_effects(bpy, sc, D, f0, tmp):
     cached_mesh(bpy, "embers", v, f, [_emit(bpy, "ember_rise", (1.0, .50, .12), 28.0)], f0, tmp, smooth=False)
 
 
+def add_fill(bpy, sc, D, f0, energy=70.0):
+    """Soft sky bounce on the dark knight only (he stands against the sun): a wide light above our left shoulder."""
+    import numpy as np
+    names = [str(x) for x in D["names"]]
+    ch, cam = D["pos"][:, names.index("E_chest")], D["pos"][:, names.index("cam")]
+    col = bpy.data.collections.new("dark_knight")
+    for o in bpy.data.objects:
+        if o.type == "MESH" and (o.name.startswith(("E_", "dk_")) or (o.parent and o.parent.name.startswith("E_"))):
+            col.objects.link(o)
+    for nm, side, up, dist, size, k, tint in (("fill", -1.5, 1.5, 2.6, 2.4, 1.0, (.80, .88, 1.0)), ("warm_edge", 1.9, 1.1, -.9, 1.1, .8, (1.0, .72, .38))):
+        l = bpy.data.lights.new(nm, "AREA")
+        l.size, l.color, l.energy = size, tint, energy * k
+        o = bpy.data.objects.new(nm, l)
+        sc.collection.objects.link(o)
+        o.visible_camera = False
+        o.light_linking.receiver_collection = col
+        import mathutils
+        o.rotation_mode = "QUATERNION"
+        for i in range(0, len(ch)):
+            d = (cam[i] - ch[i]) * [1, 1, 0]
+            d = d / np.linalg.norm(d)
+            q = ch[i] + np.array([0, 0, .25])
+            p = q + d * dist + np.array([-d[1], d[0], 0]) * side + np.array([0, 0, up])
+            o.location = p.tolist()
+            o.rotation_quaternion = mathutils.Vector((q - p).tolist()).to_track_quat("-Z", "Y")
+            o.keyframe_insert("location", frame=f0 + i)
+            o.keyframe_insert("rotation_quaternion", frame=f0 + i)
+
+
 def add_fight(bpy, sc, f0, tmp, frames=None):
     """Everything of the fight; returns the baked table. Film frame of row 0 = f0."""
     D = load()
@@ -322,4 +351,5 @@ def add_fight(bpy, sc, f0, tmp, frames=None):
     add_fighters(bpy, D, f0, frames)
     add_cloth(bpy, f0, tmp)
     add_effects(bpy, sc, D, f0, tmp)
+    add_fill(bpy, sc, D, f0)
     return D
