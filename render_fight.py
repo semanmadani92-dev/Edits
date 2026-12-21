@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Render the sword fight that continues the castle walk (film frames 1675-2551) on a graphics card.
+
+Runs inside Blender's own Python, no other packages needed:
+    blender -b --factory-startup -P render_fight.py -- --out frames --device gpu --resume
+or with the bpy module: python render_fight.py --out frames --device cpu
+"""
+import argparse
+import math
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+F0 = 1675                                   # film frame of the first row: the walk's last frame is 1674
+
+
+def use_gpu(bpy, sc):
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
+        try:
+            prefs.compute_device_type = kind
+            prefs.get_devices()
+        except Exception:  # noqa: BLE001
+            continue
+        gpus = [d for d in prefs.devices if d.type == kind]
+        if gpus:
+            for d in prefs.devices:
+                d.use = d.type == kind
+            sc.cycles.device = "GPU"
+            print("rendering on", kind, [d.name for d in gpus], flush=True)
+            return True
+    print("no graphics card found, using the processor", flush=True)
+    return False
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--frames", help="film frames, e.g. 1675-2551 or 1900,2010,2300 (default: all)")
+    ap.add_argument("--step", type=int, default=1)
+    ap.add_argument("--size", default="1080x1920")
+    ap.add_argument("--samples", type=int, default=160)
+    ap.add_argument("--noise", type=float, default=0.012, help="adaptive sampling threshold")
+    ap.add_argument("--device", choices=("cpu", "gpu"), default="cpu")
+    ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--resume", action="store_true", help="skip frames that are already there")
+    ap.add_argument("--no-land", action="store_true", help="fighters on a bare ground under the same sky (fast tests)")
+    a = ap.parse_args(argv)
+    import bpy
+    import mathutils
+    import gothic_castle as gc
+    import fight_scene
+    import painting_land
+    out = Path(a.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    cy = sc.cycles
+    if a.device == "gpu":
+        use_gpu(bpy, sc)
+    sc.render.resolution_x, sc.render.resolution_y = (int(v) for v in a.size.split("x"))
+    sc.view_settings.view_transform = "AgX"
+    looks = [l.identifier for l in bpy.types.ColorManagedViewSettings.bl_rna.properties["look"].enum_items]
+    for want in ("AgX - Medium High Contrast", "AgX - High Contrast", "Medium High Contrast"):
+        if want in looks:
+            sc.view_settings.look = want
+            break
+    sc.view_settings.exposure = 0.25
+    sc.world = bpy.data.worlds.new("dark")
+    sc.world.use_nodes = True
+    if a.threads:
+        sc.render.threads_mode, sc.render.threads = "FIXED", a.threads
+    cam_data = bpy.data.cameras.new("cam")
+    cam_data.sensor_fit, cam_data.clip_end, cam_data.clip_start = "VERTICAL", 8000.0, 0.02
+    cam = bpy.data.objects.new("cam", cam_data)
+    sc.collection.objects.link(cam)
+    sc.camera = cam
+    cam.rotation_mode = "QUATERNION"
+
+    land = None
+    if a.no_land:
+        painting_land.setup_world(bpy, sc)
+        painting_land.build_terrain(bpy, painting_land.ground_material(bpy), fine=0.6)
+    else:
+        land = painting_land.build_land(bpy, sc)
+    sc.render.fps = 30
+    D = fight_scene.add_fight(bpy, sc, F0, out / "_cache")
+    names = [str(n) for n in D["names"]]
+    n, c, ch = len(D["pos"]), names.index("cam"), names.index("E_chest")
+    sc.render.use_motion_blur, sc.render.motion_blur_shutter = True, 0.5
+    sc.render.use_persistent_data = True
+    cy.samples, cy.use_adaptive_sampling, cy.adaptive_threshold = a.samples, True, a.noise
+    cy.use_denoising, cy.denoiser = True, "OPENIMAGEDENOISE"
+    cy.denoising_input_passes, cy.denoising_prefilter = "RGB_ALBEDO_NORMAL", "ACCURATE"
+    if hasattr(cy, "denoising_use_gpu"):
+        cy.denoising_use_gpu = cy.device == "GPU"
+    cy.max_bounces, cy.diffuse_bounces, cy.glossy_bounces = 6, 3, 4
+    cy.transparent_max_bounces, cy.sample_clamp_indirect, cy.light_sampling_threshold = 16, 8, 0.02
+    cam_data.dof.use_dof = True
+    ease = lambda x: max(0.0, min(1.0, x)) ** 2 * (3 - 2 * max(0.0, min(1.0, x)))
+    for i in range(n):
+        f = F0 + i
+        cam.location, cam.rotation_quaternion = D["pos"][i, c].tolist(), D["quat"][i, c].tolist()
+        fov = float(D["fov"][i])
+        cam_data.angle_y = math.radians(fov)
+        # focus: far away while looking at the tree, then on the knight
+        t = i / 30.0
+        w = ease((t - 1.5) / 1.5) * (1 - ease((t - 24.0) / 2.0))
+        dist = (mathutils.Vector(D["pos"][i, ch].tolist()) - cam.location).length
+        cam_data.dof.focus_distance = 1.0 / (w / max(1.0, dist - .12) + (1 - w) / 25.0)
+        near = w * ease((6.5 - dist) / 4.0)
+        cam_data.dof.aperture_fstop = 8.0 + (4.0 - 8.0) * near
+        for o, p in ((cam, "location"), (cam, "rotation_quaternion"), (cam_data, "lens"), (cam_data.dof, "focus_distance"), (cam_data.dof, "aperture_fstop")):
+            o.keyframe_insert(p, frame=f)
+        if land:
+            gc.sun_beams(land, cam, fov, sc, cam.location, f)
+    im = sc.render.image_settings
+    im.file_format, im.color_mode, im.compression = "PNG", "RGB", 50
+    if a.frames and "-" in a.frames:
+        x, y = (int(v) for v in a.frames.split("-"))
+        todo = list(range(x, y + 1, a.step))
+    elif a.frames:
+        todo = [int(v) for v in a.frames.split(",")]
+    else:
+        todo = list(range(F0, F0 + n, a.step))
+    for k, f in enumerate(todo):
+        p = out / f"f_{f:04d}.png"
+        if a.resume and p.exists() and p.stat().st_size > 0:
+            continue
+        t0 = time.time()
+        sc.frame_set(f)
+        tmp = out / f"part_{f:04d}.png"
+        sc.render.filepath = str(tmp)
+        bpy.ops.render.render(write_still=True)
+        tmp.replace(p)
+        print(f"FRAME {f} done in {time.time() - t0:.1f}s ({k + 1}/{len(todo)})", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -9,3 +9,4 @@ external/
 music/previews/
 models/
 assets/polyhaven/
+_cloth_*.npz
