@@ -154,7 +154,7 @@ def main(out):
     ir /= np.sqrt((ir ** 2).sum(1, keepdims=True))
     y = dry + .13 * np.stack([fftconvolve(a, b)[:N] for a, b in zip(far, ir)])
     # bring the body of the sounds up and hold the sharp peaks down (looks 3 ms ahead, lets go over 90 ms)
-    y *= 9.5 * .2 / np.sqrt(np.sort(loud(y.mean(0), 50)[::480] ** 2)[-60:].mean())
+    y *= 5.6 * .2 / np.sqrt(np.sort(loud(y.mean(0), 50)[::480] ** 2)[-60:].mean())
     e = np.abs(y).max(0)
     e = np.array([m.max() for m in np.lib.stride_tricks.sliding_window_view(np.pad(e, (144, 144)), 289)[::48]])
     g, k = np.ones(len(e)), np.exp(-1 / 90)
