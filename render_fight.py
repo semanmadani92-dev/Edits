@@ -51,6 +51,8 @@ def main():
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--resume", action="store_true", help="skip frames that are already there")
     ap.add_argument("--no-land", action="store_true", help="fighters on a bare ground under the same sky (fast tests)")
+    ap.add_argument("--beam-max", type=float, default=0, help="brightest value the sun beams may start from (keeps armour highlights from throwing beams)")
+    ap.add_argument("--beam-pair", action="store_true", help="save every frame twice, without (raw_) and with (f_) --beam-max, for beam_fix.py")
     a = ap.parse_args(argv)
     import bpy
     import mathutils
@@ -125,6 +127,10 @@ def main():
             o.keyframe_insert(p, frame=f)
         if land:
             gc.sun_beams(land, cam, fov, sc, cam.location, f)
+    def beam_limit(on):
+        if land and a.beam_max:
+            land["beams"].inputs["Clamp"].default_value, land["beams"].inputs["Maximum"].default_value = on, a.beam_max
+    beam_limit(True)
     im = sc.render.image_settings
     im.file_format, im.color_mode, im.compression = "PNG", "RGB", 50
     if a.frames_file:
@@ -143,6 +149,11 @@ def main():
         t0 = time.time()
         sc.frame_set(f)
         tmp = out / f"part_{f:04d}.png"
+        if a.beam_pair:
+            beam_limit(False)
+            sc.render.filepath = str(out / f"raw_{f:04d}.png")
+            bpy.ops.render.render(write_still=True)
+            beam_limit(True)
         sc.render.filepath = str(tmp)
         bpy.ops.render.render(write_still=True)
         tmp.replace(p)
