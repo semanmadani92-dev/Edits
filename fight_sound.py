@@ -60,17 +60,17 @@ def main(out):
     B = lambda t: float(D["to_new"](t))
     hits = [c for c in D["contacts"] if c["kind"] == "blade"]
     # every clash: one big blade hit, one ringing blade, one bright edge, and a little weight underneath. Never the same three twice.
-    sets = [("hit1", "ring1", "bright2", 1.00), ("hit2", "ring5", "bright1", .82), ("hit3", "ring2", "bright6", .86), ("hit4", "ring6", "bright3", .74), ("hit5", "ring4", "bright5", .78), ("hit6", "ring3", "bright4", 1.0)]
+    sets = [("hit1", "ring1", "bright2", 1.35), ("hit2", "ring5", "bright1", .82), ("hit3", "ring2", "bright6", .86), ("hit4", "ring6", "bright3", .74), ("hit5", "ring4", "bright5", .78), ("hit6", "ring3", "bright4", 1.0)]
     for c, (h, r, b, g), pan in zip(hits, sets, (-.12, .15, -.18, .20, -.10, 0)):
         put(c["t"], h, 1.55 * g, pan, .94)
         put(c["t"], r, .85 * g, pan + .15, .97)
         put(c["t"], b, .60 * g, pan - .15, 1.0, hp=900)
-        put(c["t"], "earth", .75 * g, 0, .9, at="top", room=.2, lp=170)
+        put(c["t"], "earth", .75 * g, 0, .9, room=.2, lp=170)
     # blades through the air: the loudest part of the swing comes just before the hit
     for t, name, g, pan, pitch in ((8.30, "whoosh1", .55, -.3, .95), (9.63, "swish3", .42, -.4, .95), (11.63, "whoosh4", .85, -.1, .92), (12.63, "swish1", .40, .3, 1), (13.63, "swish4", .42, -.3, 1),
-                                   (14.96, "whoosh5", .70, -.3, .95), (18.95, "whoosh1", 1.0, 0, .85), (19.62, "swish2", .55, .3, .98), (20.95, "whoosh3", .70, .2, .95)):
-        put(t - .10, name, g, pan, pitch, at="top")
-    for t, g in ((11.45, .30), (14.85, .26), (18.75, .34)):
+                                   (14.96, "whoosh5", .70, -.3, .95), (18.95, "whoosh1", .8, 0, .85), (19.62, "swish2", .55, .3, .98), (20.95, "whoosh3", .70, .2, .95)):
+        put(t - .17, name, .45 * g, pan, pitch, at="top")
+    for t, g in ((11.45, .28), (14.80, .22), (18.55, .28)):
         put(t, "cloth2" if t > 12 else "cloth1", g, -.2, .95, at="top", lp=5000)
     # the sword lock: one long scrape, with the blades biting as they are pushed about
     a, b = B(14.95), B(16.78)
@@ -96,15 +96,15 @@ def main(out):
     put(B(4.60), "draw", .95, .18, .97, at="top")
     # the miss: his sword goes into the earth
     g = [c["t"] for c in D["contacts"] if c["kind"] == "ground"][0]
-    put(g, "crash", 1.25, 0, .92, at="top", room=.5, lp=2600)
-    put(g, "earth", 1.7, 0, .80, at="top", room=.4, lp=900)
-    put(g, "hit4", .42, .05, .84, lp=3500)
+    put(g, "crash", 1.5, 0, .92, room=.5, lp=3200)
+    put(g, "earth", 2.4, 0, .80, room=.4, lp=1400)
+    put(g, "hit4", .85, .05, .80, lp=4500)
     # our two cuts into his armour
-    for c, p, s, w in zip([c for c in D["contacts"] if c["kind"] == "armour"], (("plate1", "plate3"), ("plate2", "plate4")), ("gear4", "gear1"), (.95, 1.15)):
+    for c, p, s, w in zip([c for c in D["contacts"] if c["kind"] == "armour"], (("plate1", "plate3"), ("plate2", "plate4")), ("gear4", "gear1"), (1.35, 1.15)):
         put(c["t"], p[0], 1.15 * w, .05, .88)
         put(c["t"], p[1], .80 * w, -.05, .80)
-        put(c["t"], "hit2" if w < 1 else "hit5", .62 * w, .1, 1.04)
-        put(c["t"], "earth", 1.0 * w, 0, .9, at="top", room=.2, lp=190)
+        put(c["t"], "hit2" if s == "gear4" else "hit5", .62 * w, .1, 1.04)
+        put(c["t"], "earth", 1.0 * w, 0, .9, room=.2, lp=190)
         put(c["t"] + .09, s, .60 * w, -.1, .95)
         put(c["t"] + .02, "clatter", .32 * w, .1, 1.0, at="top")
     # footsteps in chainmail: his walk towards us (louder as he comes), his steps in the fight, and ours, softer
@@ -143,7 +143,7 @@ def main(out):
         step(i / sub, "LR"[k % 2], .30, .15 * (-1) ** k, 1.0, lp=6000)
     # down on one knee: weight, plates, and the point of the sword in the ground
     k = B(21.35)
-    put(k, "earth", .95, 0, .95, at="top", lp=900)
+    put(k, "earth", .95, 0, .95, lp=900)
     put(k, "gear4", .75, -.1, .9)
     put(k + .10, "clatter", .55, .1, .95, at="top")
     put(k + .34, "gear1", .45, .15, .95)
@@ -154,16 +154,16 @@ def main(out):
     ir /= np.sqrt((ir ** 2).sum(1, keepdims=True))
     y = dry + .13 * np.stack([fftconvolve(a, b)[:N] for a, b in zip(far, ir)])
     # bring the body of the sounds up and hold the sharp peaks down (looks 3 ms ahead, lets go over 90 ms)
-    y *= 7.5 * .2 / np.sqrt(np.sort(loud(y.mean(0), 50)[::480] ** 2)[-60:].mean())
+    y *= 9.5 * .2 / np.sqrt(np.sort(loud(y.mean(0), 50)[::480] ** 2)[-60:].mean())
     e = np.abs(y).max(0)
     e = np.array([m.max() for m in np.lib.stride_tricks.sliding_window_view(np.pad(e, (144, 144)), 289)[::48]])
     g, k = np.ones(len(e)), np.exp(-1 / 90)
     env = 0.
     for i, v in enumerate(e):
         env = max(v, env * k)
-        g[i] = min(1, (env / .30) ** -.62) if env > .30 else 1
+        g[i] = min(1, (env / .30) ** -.45) if env > .30 else 1
     y *= np.interp(np.arange(N), np.arange(len(g)) * 48, g)
-    y = y / max(1, np.abs(y).max() / .95)
+    y = np.where(np.abs(y) > .65, np.sign(y) * (.65 + .32 * np.tanh((np.abs(y) - .65) / .32)), y)
     # wind over the meadow (left and right from different moments of the recording)
     w = filt(filt(sf.read(DIR / "wind.flac")[0], 5000, "lowpass", 1), 90, "highpass")
     w = np.stack([w[:N], w[4 * SR:4 * SR + N]])
