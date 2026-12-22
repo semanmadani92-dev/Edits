@@ -69,6 +69,34 @@ def raw_branch(beams, out):
     return first
 
 
+def hip_border(sc, cam, D, names, i, margin=.035):
+    """Limit the render to where the dark knight's tassets are (this frame and its neighbours). False when out of view."""
+    import bpy
+    import itertools
+    import mathutils
+    from bpy_extras.object_utils import world_to_camera_view
+    pts = []
+    for s in "RL":
+        k = names.index("E_tasset" + s)
+        for j in (max(0, i - 1), i, min(len(D["pos"]) - 1, i + 1)):
+            q, o = mathutils.Quaternion(D["quat"][j, k].tolist()), mathutils.Vector(D["pos"][j, k].tolist())
+            for c in itertools.product((-.085, .085), (-.115, .06), (-.20, .0)):
+                pts.append(world_to_camera_view(sc, cam, o + q @ mathutils.Vector(c)))
+    near = [p for p in pts if p.z > .05]
+    if not near:
+        return False
+    x0, x1, y0, y1 = min(p.x for p in near), max(p.x for p in near), min(p.y for p in near), max(p.y for p in near)
+    if len(near) < len(pts):
+        y0 = 0.0
+    if x1 < 0 or x0 > 1 or y1 < 0 or y0 > 1:
+        return False
+    r = sc.render
+    r.use_border, r.use_crop_to_border = True, False
+    r.border_min_x, r.border_max_x = max(0, x0 - margin * 16 / 9), min(1, x1 + margin * 16 / 9)
+    r.border_min_y, r.border_max_y = max(0, y0 - margin), min(1, y1 + margin)
+    return True
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -88,6 +116,7 @@ def main():
     ap.add_argument("--beam-max", type=float, default=0, help="brightest value the sun beams may start from (keeps armour highlights from throwing beams)")
     ap.add_argument("--beam-pair", action="store_true", help="save every frame twice, without (raw_) and with (f_) --beam-max, for beam_fix.py")
     ap.add_argument("--old-plates", action="store_true", help="leave the hip plates cutting through the cloth, as in the first parts")
+    ap.add_argument("--patch", action="store_true", help="render only the area around the dark knight's hip plates (patch_####.png), for patch_fix.py")
     a = ap.parse_args(argv)
     import bpy
     import mathutils
@@ -181,16 +210,22 @@ def main():
     else:
         todo = list(range(F0, F0 + n, a.step))
     for k, f in enumerate(todo):
-        p = out / f"f_{f:04d}.png"
+        p = out / (f"patch_{f:04d}.png" if a.patch else f"f_{f:04d}.png")
         if a.resume and p.exists() and p.stat().st_size > 0:
             continue
         t0 = time.time()
         sc.frame_set(f)
+        if a.patch and not hip_border(sc, cam, D, names, f - F0):
+            print(f"FRAME {f} plates not in view ({k + 1}/{len(todo)})", flush=True)
+            continue
         tmp = out / f"part_{f:04d}.png"
         sc.render.filepath = str(tmp)
         bpy.ops.render.render(write_still=True)
         if a.beam_pair:
             (out / "raw_.png").replace(out / f"raw_{f:04d}.png")
+        if a.patch:
+            r, h, w = sc.render, sc.render.resolution_y, sc.render.resolution_x
+            p.with_suffix(".txt").write_text(f"{math.ceil(r.border_min_x * w)} {math.floor(r.border_max_x * w)} {math.ceil((1 - r.border_max_y) * h)} {math.floor((1 - r.border_min_y) * h)}")
         tmp.replace(p)
         print(f"FRAME {f} done in {time.time() - t0:.1f}s ({k + 1}/{len(todo)})", flush=True)
 
