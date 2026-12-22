@@ -35,6 +35,40 @@ def use_gpu(bpy, sc):
     return False
 
 
+def raw_branch(beams, out):
+    """Copy the compositor from the sun beams onwards, so one render also saves raw_####.png without the --beam-max limit."""
+    tree = beams.id_data
+
+    def twin(node):
+        t = tree.nodes.new(node.bl_idname)
+        for k in ("data_type", "blend_type"):
+            if hasattr(node, k):
+                setattr(t, k, getattr(node, k))
+        for i, s in enumerate(node.inputs):
+            if s.is_linked:
+                tree.links.new(s.links[0].from_socket, t.inputs[i])
+            elif hasattr(s, "default_value"):
+                t.inputs[i].default_value = s.default_value
+        return t
+    first, src, node = None, None, beams
+    while node.outputs and node.bl_idname != "NodeGroupOutput":
+        t = twin(node)
+        nxt = next(o for o in node.outputs if o.is_linked)
+        if src:
+            tree.links.new(src, t.inputs[into])
+        first = first or t
+        src = next(o for o in t.outputs if o.identifier == nxt.identifier)
+        into = list(nxt.links[0].to_node.inputs).index(nxt.links[0].to_socket)
+        node = nxt.links[0].to_node
+    fo = tree.nodes.new("CompositorNodeOutputFile")
+    fo.directory, fo.file_name = str(out), ""
+    fo.format.media_type = "IMAGE"
+    fo.format.file_format, fo.format.color_mode = "PNG", "RGB"
+    item = fo.file_output_items.new("RGBA", "raw_")
+    tree.links.new(src, fo.inputs[0])
+    return first
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -111,6 +145,7 @@ def main():
         cy.use_auto_tile, cy.tile_size = True, a.tile
     cam_data.dof.use_dof = True
     ease = lambda x: max(0.0, min(1.0, x)) ** 2 * (3 - 2 * max(0.0, min(1.0, x)))
+    raw = dict(land, beams=raw_branch(land["beams"], out)) if a.beam_pair else None
     for i in range(n):
         f = F0 + i
         cam.location, cam.rotation_quaternion = D["pos"][i, c].tolist(), D["quat"][i, c].tolist()
@@ -127,6 +162,8 @@ def main():
             o.keyframe_insert(p, frame=f)
         if land:
             gc.sun_beams(land, cam, fov, sc, cam.location, f)
+        if a.beam_pair:
+            gc.sun_beams(raw, cam, fov, sc, cam.location, f)
     def beam_limit(on):
         if land and a.beam_max:
             land["beams"].inputs["Clamp"].default_value, land["beams"].inputs["Maximum"].default_value = on, a.beam_max
@@ -149,13 +186,10 @@ def main():
         t0 = time.time()
         sc.frame_set(f)
         tmp = out / f"part_{f:04d}.png"
-        if a.beam_pair:
-            beam_limit(False)
-            sc.render.filepath = str(out / f"raw_{f:04d}.png")
-            bpy.ops.render.render(write_still=True)
-            beam_limit(True)
         sc.render.filepath = str(tmp)
         bpy.ops.render.render(write_still=True)
+        if a.beam_pair:
+            (out / "raw_.png").replace(out / f"raw_{f:04d}.png")
         tmp.replace(p)
         print(f"FRAME {f} done in {time.time() - t0:.1f}s ({k + 1}/{len(todo)})", flush=True)
 
