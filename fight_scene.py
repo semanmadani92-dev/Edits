@@ -344,12 +344,15 @@ def add_fill(bpy, sc, D, f0, energy=70.0):
             o.keyframe_insert("rotation_quaternion", frame=f0 + i)
 
 
-def add_fight(bpy, sc, f0, tmp, frames=None):
+def add_fight(bpy, sc, f0, tmp, frames=None, tuck_plates=True):
     """Everything of the fight; returns the baked table. Film frame of row 0 = f0."""
+    import tuck
     D = load()
     Path(tmp).mkdir(parents=True, exist_ok=True)
     add_fighters(bpy, D, f0, frames)
     add_cloth(bpy, f0, tmp)
+    if tuck_plates:
+        tuck.tuck_tassets(bpy, D, f0, tmp)
     add_effects(bpy, sc, D, f0, tmp)
     add_fill(bpy, sc, D, f0)
     return D

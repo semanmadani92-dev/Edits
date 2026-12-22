@@ -87,6 +87,7 @@ def main():
     ap.add_argument("--no-land", action="store_true", help="fighters on a bare ground under the same sky (fast tests)")
     ap.add_argument("--beam-max", type=float, default=0, help="brightest value the sun beams may start from (keeps armour highlights from throwing beams)")
     ap.add_argument("--beam-pair", action="store_true", help="save every frame twice, without (raw_) and with (f_) --beam-max, for beam_fix.py")
+    ap.add_argument("--old-plates", action="store_true", help="leave the hip plates cutting through the cloth, as in the first parts")
     a = ap.parse_args(argv)
     import bpy
     import mathutils
@@ -129,7 +130,7 @@ def main():
     else:
         land = painting_land.build_land(bpy, sc)
     sc.render.fps = 30
-    D = fight_scene.add_fight(bpy, sc, F0, out / "_cache")
+    D = fight_scene.add_fight(bpy, sc, F0, out / "_cache", tuck_plates=not a.old_plates)
     names = [str(n) for n in D["names"]]
     n, c, ch = len(D["pos"]), names.index("cam"), names.index("E_chest")
     sc.render.use_motion_blur, sc.render.motion_blur_shutter = True, 0.5
