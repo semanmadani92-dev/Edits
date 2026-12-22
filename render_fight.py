@@ -216,6 +216,7 @@ def main():
         t0 = time.time()
         sc.frame_set(f)
         if a.patch and not hip_border(sc, cam, D, names, f - F0):
+            p.with_suffix(".txt").write_text("not in view")
             print(f"FRAME {f} plates not in view ({k + 1}/{len(todo)})", flush=True)
             continue
         tmp = out / f"part_{f:04d}.png"
