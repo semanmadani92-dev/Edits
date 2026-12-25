@@ -23,7 +23,7 @@ STOPS = [("swamp", 12.0, 1), ("red", 16.3, -1), ("gold", 20.6, 1), ("snow", 24.9
 TURN, LOOK = .62, 1.55                      # seconds to swing the head out, seconds spent looking there
 SEAT_EYE = np.array([0.0, .06, 2.50])       # eye above the horse's feet, horse frame (it faces -Y; +y is behind)
 HORSE0 = np.array([2.75, 55.75])            # where the horse appears, right of the last camera position
-STOP_Y = 46.5                               # last stand of the horse, just before the cliff breaks off
+STOP_Y = 41.5                               # last stand of the horse, just before the cliff breaks off
 
 
 def ease(x):

@@ -117,10 +117,10 @@ def mane_mat(bpy):
     nt.nodes.clear()
     out, h = nt.nodes.new("ShaderNodeOutputMaterial"), nt.nodes.new("ShaderNodeBsdfHairPrincipled")
     h.parametrization = "COLOR"
-    h.inputs["Color"].default_value = (.36, .40, .48, 1)
+    h.inputs["Color"].default_value = (.13, .155, .20, 1)
     h.inputs["Roughness"].default_value, h.inputs["Radial Roughness"].default_value = .28, .5
     hi, r = nt.nodes.new("ShaderNodeHairInfo"), nt.nodes.new("ShaderNodeMapRange")
-    r.inputs["From Min"].default_value, r.inputs["To Max"].default_value = .35, .55
+    r.inputs["From Min"].default_value, r.inputs["To Max"].default_value = .55, .30
     nt.links.new(hi.outputs["Intercept"], r.inputs["Value"])
     em, add = nt.nodes.new("ShaderNodeEmission"), nt.nodes.new("ShaderNodeAddShader")
     em.inputs["Color"].default_value = (.16, .48, 1, 1)
@@ -468,7 +468,7 @@ def reins(H, hands):
         pts = cu.data.splines[0].points
         for i, p in enumerate(pts):
             s = i / (len(pts) - 1)
-            q = a.lerp(b, s) + H.Vector((.05 * (1 if a.x > 0 else -1), .0, -.17)) * (4 * s * (1 - s)) + H.Vector((0, 0, .012 * math.sin(s * 9 + a.z * 40)))
+            q = a.lerp(b, s) + H.Vector((.10 * (1 if a.x > 0 else -1), .0, -.30)) * (4 * s * (1 - s)) + H.Vector((0, 0, .012 * math.sin(s * 9 + a.z * 40)))
             p.co = (*q, 1)
         cu.data.update_tag()
 

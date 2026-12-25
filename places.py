@@ -12,7 +12,7 @@ import painting_land as pl
 
 PH = pl.PH
 SKIES = {"swamp": "kloofendal_misty_morning_puresky", "red": "wasteland_clouds_puresky", "gold": "qwantani_sunset_puresky",
-         "snow": "snow_field_puresky", "lake": "qwantani_dusk_2_puresky", "vista": "qwantani_dusk_2_puresky"}
+         "snow": "snow_field_puresky", "lake": "qwantani_dusk_2_puresky", "vista": "kloofendal_48d_partly_cloudy_puresky"}
 ASSETS = ("cracked_red_ground red_dirt_mud_01 forest_leaves_03 snow_02 brown_mud coast_sand_rocks_02 dark_rock rock_face_03 tree_small_02 "
           "island_tree_01 root_cluster_01 namaqualand_cliff_02 namaqualand_boulders_01 namaqualand_boulder_04 "
           "dry_branches_medium_01 cobblestone_floor_03").split()
@@ -22,9 +22,9 @@ LOOK = {"swamp": dict(sun=-38, sky=.80, tint=(.80, 1.0, .82), haze=(.40, .50, .4
         "gold": dict(sun=-28, sky=1.15, tint=(1.12, .92, .70), haze=(1.0, .72, .38), mist=(15, 520), keep=.65),
         "snow": dict(sun=64, sky=1.0, tint=(.90, .97, 1.08), haze=(.72, .80, .92), mist=(10, 900), keep=.80),
         "lake": dict(sun=24, sky=1.5, tint=(.78, .88, 1.22), haze=(.30, .40, .62), mist=(14, 420), keep=.80),
-        "vista": dict(sun=62, sky=1.35, tint=(.84, .94, 1.14), haze=(.60, .70, .86), mist=(60, 3000), keep=.86)}
+        "vista": dict(sun=-64, sky=.62, tint=(.58, .74, 1.12), haze=(.40, .54, .84), mist=(70, 2300), keep=.80)}
 EDGE_Y, DEEP = 54.0, -92.0                  # the cliff over the great lake: where it breaks off, and the water level below
-ACAD = (-62.0, 860.0)                       # the academy rock in the middle of that lake
+ACAD = (4.0, 780.0)                       # the academy rock in the middle of that lake
 GATE_Y = 96.0                               # the academy gate stands across the causeway here
 
 
@@ -65,15 +65,22 @@ def height(name, x, y):
         return path + side * (.9 * roll + .10 * small) + ss(25, 160, ax) * 20 * (1 + .4 * np.sin(y * .024)) + ss(150, 420, far) * 55 * (1 + .7 * roll)
     if name == "vista":
         edge = EDGE_Y + 2.2 * np.sin(x * .17 + .5) + 1.2 * np.sin(x * .43) + 26 * ss(9, 60, ax) * (.6 + .5 * np.sin(x * .05 + 1))
-        top = path * .6 + .055 * np.clip(y, -80, 60) + side * (.55 * roll + .22 * small) + 5 * ss(16, 60, ax)
+        top = path * .6 + 3.8 * np.exp(-((y - 32) / 10.5) ** 2) + .055 * np.clip(y, -80, 60) + side * (.55 * roll + .22 * small) + 5 * ss(16, 60, ax)
         drop = ss(0, 1, (y - edge) / 13)
         bed = DEEP - 1.2 + 2.0 * np.sin(x * .021 + 1) * np.sin(y * .017) + 1.1 * np.sin(x * .047) * np.cos(y * .039 + 2)
         shore = 260 * ss(620, 1250, np.abs(x + 40 + 120 * np.sin(y * .0021))) * (1 + .35 * broad * .5) + (300 + 110 * np.sin(x * .0034 + 1) + 60 * np.sin(x * .0081) + 28 * np.sin(x * .019 + 2)) * ss(2300, 3300, y)
         ang = np.arctan2(y - ACAD[1], x - ACAD[0])
         crag = .08 * np.sin(ang * 5 + 1) + .05 * np.sin(ang * 11 + .4) + .035 * np.abs(np.sin(ang * 23 + 2)) + .02 * np.sin(ang * 41)
+        # headlands closing the view on both sides, broken into steps and gullies
+        jag = 16 * np.sin(y * .031 + 1) + 9 * np.sin(y * .083 + 2) + 6 * np.abs(np.sin(y * .17)) + 4 * np.abs(np.sin(y * .31 + 1))
+        lh = ss(-94, -108, x + jag - .10 * (y - 330)) * ss(258, 272, y + .5 * jag + .16 * np.abs(x + 100)) * ss(640, 560, y)
+        rh = ss(88, 101, x + jag - .13 * (y - 230)) * ss(178, 190, y - .6 * jag) * ss(560, 470, y)
+        rf = ss(196, 216, x + 1.4 * jag - .05 * (y - 800)) * ss(700, 760, y) * ss(1500, 1300, y)
+        rug = 1 + .10 * np.sin(x * .09 + y * .05) + .06 * np.sin(x * .21 - y * .17) - .16 * np.abs(np.sin(x * .16 + y * .29)) ** 6 - .10 * np.abs(np.sin(x * .37 - y * .23 + 1)) ** 4
+        heads = (np.maximum(np.maximum(92 * lh, 62 * rh), 150 * rf)) * rug
         rk = np.hypot(x - ACAD[0], y - ACAD[1]) * (1 + crag)
-        rock = 52 * ss(142, 118, rk) + 58 * ss(112, 92, rk) + 26 * ss(92, 30, rk) + 5 * np.sin(x * .19 + 1) * np.sin(y * .23) * ss(140, 110, rk)
-        return top * (1 - drop) + (bed + shore + rock) * drop
+        rock = 30 * ss(124, 106, rk) + 34 * ss(100, 88, rk) + 26 * ss(92, 30, rk) + 5 * np.sin(x * .19 + 1) * np.sin(y * .23) * ss(140, 110, rk)
+        return top * (1 - drop) + (np.maximum(bed + shore, bed + heads) + rock) * drop
     # lake: a drowned causeway through shallow water, deeper to the sides, one rock island far behind the gate
     d = -.16 - 1.5 * ss(3.2, 9, ax) + .25 * small * ss(3, 8, ax)
     isle = 34 * ss(95, 25, np.hypot(x * .85, y - 215)) * (1 + .12 * roll)
@@ -101,9 +108,9 @@ def _axis(lo, hi, a, b, s0, grow):
 def terrain(bpy, name, mat, quality):
     f = .22 if quality == "final" else .45
     if name == "vista":
-        fy = np.concatenate([_axis(-120, 82, -8, 80, f * 1.3, 1.05), np.arange(84, 640, 5.0), np.arange(640, 1080, 3.0), np.arange(1080, 4200, 26.0)])
+        fy = np.concatenate([_axis(-120, 82, -8, 80, f * 1.3, 1.05), np.arange(84, 640, 3.5), np.arange(640, 1080, 3.0), np.arange(1080, 4200, 26.0)])
         xs = _axis(-2600, 2600, -9, 9, f, 1.045)
-        xs = np.unique(np.concatenate([xs[np.abs(xs) < 60], np.arange(-240, 130, 3.0)[np.abs(np.arange(-240, 130, 3.0)) >= 60], np.arange(-2600, -240, 22.0), np.arange(130, 2600, 22.0)]))
+        xs = np.unique(np.concatenate([xs[np.abs(xs) < 60], np.arange(-260, 262, 3.0)[np.abs(np.arange(-260, 262, 3.0)) >= 60], np.arange(-2600, -260, 22.0), np.arange(262, 2600, 22.0)]))
     xs, ys = (xs, fy) if name == "vista" else (_axis(-420, 420, -8, 8, f, 1.045), _axis(-120, 620, -8, 74 if name != "lake" else 120, f * 1.3, 1.05))
     X, Y = np.meshgrid(xs, ys)
     Z = height(name, X, Y)
@@ -457,6 +464,10 @@ def build(bpy, sc, name, quality="final", frames=(0, 120)):
     beams = pl.compositor(bpy, sc, haze=LOOK[name]["haze"])
     k = next(n for n in sc.compositing_node_group.nodes if n.type == "MATH" and n.operation == "MULTIPLY" and abs(n.inputs[1].default_value - .6) < 1e-6 and not n.inputs[1].is_linked)
     k.inputs[1].default_value = LOOK[name]["keep"]
+    if name == "vista":                                                 # small trees: a close glow, not the wide aura of the giant one
+        for m in sc.compositing_node_group.nodes:
+            if m.type == "MIX" and m.blend_type == "ADD":
+                m.inputs["Factor"].default_value *= .16 if abs(m.inputs["Factor"].default_value - pl.ERD_AURA) < 1e-6 else .55
     return {"sun": sun, "beams": beams, "z": lambda x, y: float(height(name, x, y)), **out}
 
 
@@ -737,7 +748,7 @@ def mist_sheet(bpy, z, y0, y1, half, strength, seed, col=(.74, .82, .95)):
     mp = next(n for n in nt.nodes if n.type == "MAPPING")
     sp = N("ShaderNodeSeparateXYZ")
     L(N("ShaderNodeNewGeometry").outputs["Position"], sp.inputs[0])
-    n = pl._ramp(nt, pl._noise(nt, vec, .0052, 6, .58), .43, .70)
+    n = pl._ramp(nt, pl._noise(nt, vec, .0052, 6, .58), .34, .62)
     rim = pl._math(nt, "MULTIPLY", pl._ramp(nt, sp.outputs[1], y0, y0 + 160), pl._ramp(nt, sp.outputs[1], y1, y1 - 500))
     a = pl._math(nt, "MULTIPLY", pl._math(nt, "MULTIPLY", n, rim), strength)
     em, tr, mx, out = N("ShaderNodeEmission"), N("ShaderNodeBsdfTransparent"), N("ShaderNodeMixShader"), N("ShaderNodeOutputMaterial")
@@ -768,23 +779,81 @@ def _vista(bpy, sc, rnd, quality, frames):
     near = ss(60, 10, np.abs(X)) * ss(-20, -5, Y) * ss(2.5, -.5, Y - edge)
     off, patch = ss(.7, 1.9, np.abs(X)), .5 + .5 * np.sin(X * .37 + 1.1) * np.cos(Y * .29)
     ahead = ss(EDGE_Y - 7, EDGE_Y - 4, Y)                       # past the horse the path runs out into grass
-    density(o, "d_grass", near * np.maximum(off, ahead) * (30 + 34 * patch))
+    density(o, "d_grass", near * np.maximum(off, ahead) * (10 + 30 * patch))
     density(o, "d_flower", near * np.maximum(off, ahead) * .5 * ss(.45, .9, patch))
-    density(o, "d_shrub", near * ss(3, 7, np.abs(X)) * .05)
-    shr = pl.mix_collection(bpy, "mix_shrubs", [pl.import_variants(bpy, a) for a in ("shrub_02", "shrub_04", "fern_02")])
-    _scatter(bpy, o, [("d_grass", _grass(bpy, (2.1, 2.2, 1.3)), .9, 2.3, .18), ("d_flower", pl.import_variants(bpy, "dandelion_01"), .9, 1.5, .15), ("d_shrub", shr, .7, 1.5, .05)])
+    density(o, "d_shrub", near * ss(2, 5, np.abs(X)) * .22)
+    shr = pl.mix_collection(bpy, "mix_shrubs", [pl.import_variants(bpy, a) for a in ("shrub_02", "shrub_04")])
+    retint(bpy, shr, lambda nt, p, c, n: multiply(nt, c, (2.6, 1.05, .28)))
+    _scatter(bpy, o, [("d_grass", _grass(bpy, (1.9, 1.6, .95)), .9, 2.3, .18), ("d_flower", pl.import_variants(bpy, "dandelion_01"), .9, 1.5, .15), ("d_shrub", shr, .7, 1.5, .05)])
     fir, bo = pl.import_variants(bpy, "fir_tree_01"), pl.import_variants(bpy, "namaqualand_boulder_04")
-    retint(bpy, bo, lambda nt, p, c, n: multiply(nt, c, (.52, .66, .80)))
-    cl = pl.import_variants(bpy, "namaqualand_cliff_02")               # real scanned cliffs clad the academy rock
-    retint(bpy, cl, lambda nt, p, c, n: multiply(nt, c, (.50, .62, .74)))
+    def slate(nt, p, c, n):                                             # dark blue-grey rock, whatever colour the scan had
+        bw, hs = nt.nodes.new("ShaderNodeRGBToBW"), nt.nodes.new("ShaderNodeCombineColor")
+        nt.links.new(c, bw.inputs[0])
+        for i, k in enumerate((.36, .40, .48)):
+            nt.links.new(pl._math(nt, "MULTIPLY", bw.outputs[0], k), hs.inputs[i])
+        return hs.outputs[0]
+    cl = pl.import_variants(bpy, "namaqualand_cliff_02")               # real scanned cliffs clad the academy rock and the headlands
+    retint(bpy, bo, slate)
+    retint(bpy, cl, slate)
     big = max(max(q.dimensions) or 1 for q in cl.objects)
+
+    def crag(x, y, z, k, tall, a, name):
+        q = pl.place(bpy, cl, [(x, y, 1, 0)], name)[0]
+        q.location.z, q.scale, q.rotation_euler[2] = z, (k / big, k / big, k / big * tall), a
     for i in range(17):
         a = math.radians(178 + i * 11.5)
-        k = (78 if i % 2 else 96) * rnd.uniform(.9, 1.15)
-        for lv, (rad, zz) in enumerate(((116, 0), (97, 50))):
-            q = pl.place(bpy, cl, [(ACAD[0] + rad * math.cos(a), ACAD[1] + rad * math.sin(a), 1, 0)], f"acad_cliff_{i}_{lv}")[0]
-            q.location.z, q.scale = DEEP - 6 + zz, (k / big, k / big, k / big * 1.7)
-            q.rotation_euler[2] = a + math.pi / 2 + rnd.uniform(-.3, .3)
+        for lv, (rad, zz) in enumerate(((106, 0), (92, 30))):
+            crag(ACAD[0] + rad * math.cos(a), ACAD[1] + rad * math.sin(a), DEEP - 6 + zz, (62 if i % 2 else 78) * rnd.uniform(.9, 1.15), 1.6, a + math.pi / 2 + rnd.uniform(-.3, .3), f"acad_cliff_{i}_{lv}")
+    hz = lambda x, y: float(height("vista", x, y))
+    for sd, ys, x0 in ((-1, range(262, 600, 24), -140), (1, range(180, 520, 22), 130)):
+        for i, y in enumerate(ys):                                       # clad each headland where it falls to the water
+            x = next((sd * v for v in range(40, 260, 3) if hz(sd * v, y) > DEEP + 30), None)
+            if x:
+                crag(x - sd * 7, y, DEEP - 5, 74 * rnd.uniform(.85, 1.25), 1.75 if sd < 0 else 1.2, math.pi / 2 * sd + rnd.uniform(-.4, .4), f"head_{sd}_{i}")
+    for i in range(16):                                                  # and their faces towards the rider
+        sd = -1 if i % 2 else 1
+        x = sd * (104 + 9.5 * i)
+        y = next((v for v in range(150, 420, 3) if hz(x, v) > DEEP + 26), None)
+        if y:
+            crag(x, y - 5, DEEP - 5, 76 * rnd.uniform(.85, 1.2), 1.7 if sd < 0 else 1.2, rnd.uniform(-.4, .4), f"face_{i}")
+    # needles of rock: tall splinters on the headlands, in the water and close by on both sides of the ledge
+    import mathutils
+    vs = []
+    for sd in range(5):
+        r2, bm_v, bm_f = random.Random(40 + sd), [], []
+        lean, sides, nl = (r2.uniform(-.16, .16), r2.uniform(-.16, .16)), 9, 14
+        off = [r2.uniform(.6, 1.35) for _ in range(sides)]
+        for j in range(nl + 1):
+            t = j / nl
+            for k in range(sides):
+                a = 2 * math.pi * k / sides
+                rr = .17 * off[k] * (1 - t) ** .62 * (1 + .22 * math.sin(j * 1.7 + k * 2.1 + sd) + r2.uniform(-.07, .07)) + .004
+                bm_v.append((rr * math.cos(a) + lean[0] * t * t, .8 * rr * math.sin(a) + lean[1] * t * t, t))
+        for j in range(nl):
+            for k in range(sides):
+                bm_f.append((j * sides + k, j * sides + (k + 1) % sides, (j + 1) * sides + (k + 1) % sides, (j + 1) * sides + k))
+        me = bpy.data.meshes.new(f"needle_{sd}")
+        me.from_pydata(bm_v, [], bm_f)
+        vs.append(bpy.data.objects.new(f"needle_{sd}", me))
+    nm = bpy.data.materials.new("needle")
+    nn = nm.node_tree
+    c, rg, nr = texture(bpy, nn, "rock_face_03", .16)
+    pp = nn.nodes["Principled BSDF"]
+    nn.links.new(slate(nn, pp, c, ""), pp.inputs["Base Color"])
+    nk = nn.nodes.new("ShaderNodeNormalMap")
+    nn.links.new(nr, nk.inputs["Color"])
+    nn.links.new(nk.outputs[0], pp.inputs["Normal"])
+    for q in vs:
+        q.data.materials.append(nm)
+    needles = [(-2.5, 51.2, 2.3), (-3.3, 51.9, 3.9), (-2.1, 52.3, 1.2), (3.0, 51.6, 2.6), (2.4, 52.5, 1.3), (3.9, 51.0, 1.9), (-8.2, 50.5, 7.5), (-9.6, 53.0, 10.5), (-11.5, 49.0, 6.0), (-7.0, 54.0, 4.2), (9.0, 52.5, 5.0), (10.6, 50.0, 7.6), (12.5, 54.0, 5.6)]
+    for _ in range(150):
+        k = rnd.random()
+        x, y = (rnd.uniform(-190, -70), rnd.uniform(262, 600)) if k < .36 else (rnd.uniform(75, 210), rnd.uniform(178, 520)) if k < .72 else (rnd.uniform(180, 420), rnd.uniform(700, 1300)) if k < .9 else (rnd.uniform(-160, 170), rnd.uniform(200, 620))
+        needles.append((x, y, rnd.uniform(14, 40) if k < .72 else rnd.uniform(40, 95) if k < .9 else rnd.uniform(10, 22)))
+    for i, (x, y, h) in enumerate(needles):
+        q = bpy.data.objects.new(f"needle_i{i}", vs[i % 5].data)
+        q.location, q.scale, q.rotation_euler[2] = (x, y, hz(x, y) - .06 * h), (h * rnd.uniform(.8, 1.3), h * .9, h), rnd.uniform(0, 6.28)
+        sc.collection.objects.link(q)
     on_top = lambda x, y: y < float(EDGE_Y + 2.2 * math.sin(x * .17 + .5) + 1.2 * math.sin(x * .43)) - 3
     pl.place(bpy, fir, spots(rnd, 24, (-62, 62), (-15, 62), (.8, 1.35), 13, 6.5, on_top), "fir")
     pl.place(bpy, bo, spots(rnd, 12, (-24, 24), (4, 52), (.5, 1.7), 4.2, 5, on_top), "boulder")
@@ -801,21 +870,26 @@ def _vista(bpy, sc, rnd, quality, frames):
     st.build(bpy, "cliff_gate", stone, .025)
     # the academy: towers crowded on the rock, climbing to the great hall
     ac, lit, (cx, cy) = Stones(10), [], ACAD
-    T = [(0, 8, 17, 176), (-26, -2, 10, 138), (28, 0, 11, 146), (-50, 10, 8, 112), (52, 14, 8.5, 118), (-14, -26, 7, 104), (17, -30, 6.6, 98), (-70, 22, 6, 84), (72, 28, 6.4, 90),
-         (-38, -30, 5.4, 82), (40, -30, 5.6, 80), (5, -46, 5, 74), (-60, -16, 4.6, 66), (62, -14, 4.8, 70)]
+    T = [(14, 4, 7.5, 214), (33, 8, 10, 168), (24, -8, 6, 142), (-6, 6, 14, 122), (4, -14, 6, 118), (-28, 4, 11, 104), (-20, -16, 5.5, 98), (-48, 8, 8, 86), (-41, -14, 4.6, 92),
+         (52, 12, 11, 112), (46, -10, 6, 96), (66, 6, 7, 78), (-64, 4, 6, 64), (-58, -14, 4, 58), (12, -30, 5, 74), (-8, -32, 4.4, 62), (34, -28, 5, 70)]
     for x, y, r, h in T:
         z = float(height("vista", cx + x, cy + y)) - 8
-        ac.tower((cx + x, cy + y), r, z, z + h * .60, 14, 4.2, 0, (), .16)
-        spire(bpy, (cx + x, cy + y), r * 1.34, z + h * .60, h * .44, roof, 14)
-        for _ in range(int(r * .75)):
+        ac.tower((cx + x, cy + y), r, z, z + h * .84, 12, 3.4, 0, (), .10)
+        spire(bpy, (cx + x, cy + y), r * 1.14, z + h * .84, h * .10 + r * 1.5, roof, 12)
+        for q_ in range(6):                                       # buttress fins and pinnacles around each tower
+            a = -math.pi + q_ * math.pi / 5
+            fx, fy = cx + x + r * 1.18 * math.cos(a), cy + y + r * 1.18 * math.sin(a)
+            ac.box((fx, fy, z + h * .36), (r * .34, r * .16, h * .72), a, .05, taper=.7)
+            spire(bpy, (fx, fy), r * .16, z + h * .72, h * .09, roof, 5)
+        for _ in range(int(r * .55)):
             a = -math.pi / 2 + rnd.uniform(-1.1, 1.1)
             lit.append((cx + x + r * 1.18 * math.cos(a), cy + y + r * 1.18 * math.sin(a), z + h * rnd.uniform(.24, .56), a, rnd.random() < .45))
-    for a, b in ((1, 0), (0, 2), (3, 1), (2, 4), (7, 3), (4, 8), (5, 6), (9, 5), (6, 10), (12, 9), (10, 13)):
+    for a, b in ((0, 1), (0, 3), (3, 5), (5, 7), (7, 12), (1, 9), (9, 11), (2, 4), (4, 6), (6, 8), (8, 13), (2, 10), (14, 15), (14, 16)):
         z = float(height("vista", cx + T[a][0], cy + T[a][1]))
-        ac.wall((cx + T[a][0], cy + T[a][1]), (cx + T[b][0], cy + T[b][1]), z - 14, z + 32 + 9 * (a % 3), 6, 4.2)
+        ac.wall((cx + T[a][0], cy + T[a][1]), (cx + T[b][0], cy + T[b][1]), z - 14, z + .52 * min(T[a][3], T[b][3]), 9, 3.4)
     # the long bridge from the right-hand shore, on tall arches, broken once
-    x0, x1, by, bz = cx + 118, 690, cy + 26, DEEP + 58
-    n = 17
+    x0, x1, by, bz = cx + 96, 560, cy + 30, DEEP + 40
+    n = 24
     w = (x1 - x0) / n
     for i in range(n + 1):
         x = x0 + i * w
@@ -852,26 +926,48 @@ def _vista(bpy, sc, rnd, quality, frames):
                 ru.arch(c, 9.4, z + 11, 2.2, a, 1.2, 1.1, 1.0 if j < 2 else .3)
     ru.build(bpy, "drowned", stone, .06)
     # groves standing in the shallow water
-    c = [(rnd.uniform(-380, 420), rnd.uniform(200, 1500)) for _ in range(34)]
-    sp = [(gx + rnd.gauss(0, 20), gy + rnd.gauss(0, 24), rnd.uniform(1.0, 1.9), rnd.uniform(0, 6.28)) for gx, gy in c for _ in range(9) if math.hypot(gx - cx, gy - cy) > 200]
+    c = [(rnd.uniform(-150, 160) * (.5 + yy / 700), yy) for yy in (rnd.uniform(95, 1000) for _ in range(46))]
+    sp = [(gx + rnd.gauss(0, 13), gy + rnd.gauss(0, 15), rnd.uniform(1.8, 3.2), rnd.uniform(0, 6.28)) for gx, gy in c for _ in range(5) if math.hypot(gx - cx, gy - cy) > 150]
+    sp = [q for q in sp if hz(q[0], q[1]) < DEEP + 6]
     broad_ = pl.import_variants(bpy, "island_tree_02")
-    for i, q in enumerate(pl.place(bpy, broad_, [(x, y, k * 3.0, h) for x, y, k, h in sp[::2]], "grove") + pl.place(bpy, fir, sp[1::2], "grove_fir")):
+    for i, q in enumerate(pl.place(bpy, broad_, [(x, y, k * 3.0, h) for x, y, k, h in sp], "grove")):
         q.location.z = DEEP - .3
-    for i, (z, k) in enumerate(((5, .60), (14, .46), (27, .34), (44, .20))):
-        loc = mist_sheet(bpy, DEEP + z, 130 + 60 * i, 3000, 1500, k, i + 1)
+    for i, (z, k) in enumerate(((2, .94), (5, .84), (8.5, .72), (12, .56), (17, .38), (26, .20))):
+        loc = mist_sheet(bpy, DEEP + z, 62 + 30 * i, 3000, 1500, k, i + 1, (.60, .74, 1.0))
         for f in frames:                                         # the mist creeps along
             loc.default_value[0] += (0 if f == frames[0] else 14 + 5 * i) * 1.0
             loc.node.inputs["Location"].keyframe_insert("default_value", frame=f)
     import erdtree
-    erdtree.LEAF_GLOW, erdtree.MOTE_GLOW, erdtree.LEAF_EMIT = 2.8, 6.0, (1.0, 0.42, 0.05)
-    keep, before = pl.TREE, set(bpy.data.objects)
-    b = math.radians(13.5)
-    pl.TREE = (100 * math.sin(b), 48 + 100 * math.cos(b))
+    erdtree.LEAF_GLOW, erdtree.MOTE_GLOW, erdtree.LEAF_EMIT = 2.2, 4.0, (1.0, 0.62, 0.16)
+    keep, before = (pl.TREE, pl.ERD_DIST, pl.ERD_SCALE), set(bpy.data.objects)
+    gx, gy = -122.0, 455.0
+    d = math.hypot(gx, gy - 48)
+    pl.TREE, pl.ERD_DIST, pl.ERD_SCALE = (gx, gy), d, keep[2] * .062
     try:
-        pl.far_erdtree(bpy, erdtree.build_erdtree(bpy, base=(0.0, 0.0, 0.0), seed=7))
+        root = pl.far_erdtree(bpy, erdtree.build_erdtree(bpy, base=(0.0, 0.0, 0.0), seed=7))
     finally:
-        pl.TREE = keep
-    for q in set(bpy.data.objects) - before:
-        if q.name != "Erdtree_halo":
+        pl.TREE, pl.ERD_DIST, pl.ERD_SCALE = keep
+    new = [q for q in bpy.data.objects if q not in before]
+    halo = bpy.data.objects["Erdtree_halo"]
+    lift = hz(gx, gy) - 3 - root.location.z
+    root.location.z += lift
+    halo.location.z += lift
+    for q in new:
+        if q != halo:
             q.pass_index = pl.ERD_INDEX
+    bk = bpy.data.materials.get("erdtree_bark")
+    for nd in bk.node_tree.nodes if bk else ():                           # a pale trunk, not a burning one
+        if nd.type == "BSDF_PRINCIPLED":
+            nd.inputs["Emission Color"].default_value = (1.0, .70, .30, 1)
+        elif nd.type == "MATH" and nd.operation == "MULTIPLY_ADD" and abs(nd.inputs[2].default_value - 1.0) < 1e-6:
+            nd.inputs[1].default_value, nd.inputs[2].default_value = .5, .22
+    halo.hide_render = True                                             # so near, the tree's own light is enough
+    r2 = root.copy()                                                    # its sibling, half out of view on the right
+    r2.location, r2.scale = (142.0, 440.0, hz(142, 440) - 3), [v * 1.1 for v in root.scale]
+    r2.rotation_euler[2] += 1.9
+    sc.collection.objects.link(r2)
+    for q in [q for q in new if q.parent == root]:
+        e = q.copy()
+        e.parent = r2
+        sc.collection.objects.link(e)
     motes(bpy, flat(bpy, "glint", (1, .8, .45), .5, 5, (1, .75, .35)), 260, .008, ((-14, 14), (-2, 62), (1.5, 8)), (.20, -.1, .08), .6, 6, frames)
