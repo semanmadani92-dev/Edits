@@ -113,6 +113,12 @@ def plain(bpy, sc, a, D, F0):
         for f, h in ((F0 + ext - 5, False), (F0 + ext - 4, True)):
             o.hide_render = h
             o.keyframe_insert("hide_render", frame=f)
+    for nme in ("fill", "warm_edge"):                                 # the knight's lights fade while the horse forms
+        l = bpy.data.lights[nme]
+        e = l.energy
+        for f, k in ((F0 + 49, 1), (F0 + ext - 5, 0)):
+            l.energy = e * k
+            l.keyframe_insert("energy", frame=f)
     # clear the way: nothing to ride through between here and the ruins
     for o in list(sc.objects):
         n = o.name
