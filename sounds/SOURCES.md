@@ -35,3 +35,23 @@ library, `benjamin-paine/freesound-laion-640k`, which lists the licence of every
 | [486263](https://freesound.org/people/craigsmith/sound/486263/) | R22-44-Tree Falls and Hits Ground | craigsmith |
 | [504626](https://freesound.org/people/leonelmail/sound/504626/) | BODY FALL - V HVY - DIRT | leonelmail |
 | [545675](https://freesound.org/people/Bandslam33/sound/545675/) | HEAVY ARMOUR | Bandslam33 |
+
+## The ride (`sounds/ride/`)
+
+Also from Freesound.org, all listed there under **CC0 1.0**; cut with `ride/cut.py`, placed by `ride_sound.py`.
+
+| Freesound id | Title | Used for |
+|---|---|---|
+| [165532](https://freesound.org/s/165532/) | SRS_Foley_Horse_Galloping | hoof beats |
+| [675421](https://freesound.org/s/675421/) | S01-03 Foley horse gallops in with bridle jingle; dirt | bridle jingle |
+| [437110](https://freesound.org/s/437110/) | G38-15 Perfect Horse Whinny | whinny |
+| [475483](https://freesound.org/s/475483/) | Horse(snort)_3 | snort |
+| [628978](https://freesound.org/s/628978/) | Horse_Snorting | snort |
+| [481831](https://freesound.org/s/481831/) | R12-63 Sitting Down on Horse Saddle | getting into the saddle |
+| [479704](https://freesound.org/s/479704/) | R13-32 Horse in Tall Grass | spare |
+| [828795](https://freesound.org/s/828795/) | Froggy Swamp at Night | swamp |
+| [675710](https://freesound.org/s/675710/) | S41-20 Gusty desert wind | red waste |
+| [663494](https://freesound.org/s/663494/) | BIRDS IN AUTUMN | golden hills |
+| [117136](https://freesound.org/s/117136/) | Wind__Artic__Cold | snow, wind of the ride |
+| [459981](https://freesound.org/s/459981/) | Strong Wind | gust at every turn of the head |
+| [675369](https://freesound.org/s/675369/) | S31-36 Genie appearing from and returning to a bottle | the horse forming |
