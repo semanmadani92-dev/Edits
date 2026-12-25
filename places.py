@@ -361,7 +361,7 @@ def motes(bpy, mat, n, r, box, wind, sway=.4, seed=1, frames=(0, 1)):
         bm = bmesh.new()
         for _ in range(n // 6):
             c = [rnd.uniform(*b) for b in box]
-            if abs(c[0]) < 1.3 and 1.2 < c[2] < 3.6:
+            if abs(c[0]) < 2.3:
                 continue
             s = r * rnd.uniform(.5, 1.5)
             vs = [bm.verts.new((c[0] + s * a, c[1] + s * b, c[2] + s * q)) for a, b, q in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))]
@@ -545,7 +545,7 @@ def _red(bpy, sc, rnd, quality, frames):
             horse._tube(bpy, f"rib_{i}_{sd}", pts, [.44 * k * (1 - .72 * (q / 24) ** 1.5) for q in range(25)], bone)
     spine = [(-23, 8 + q * 1.1, 11.2 * max(.12, math.sin(math.pi * (q + 4) / 50)) - 1.2) for q in range(42)]
     horse._tube(bpy, "spine", spine, [(.34, .52, .46)[q % 3] * (1 - .5 * abs(q / 20.5 - 1) ** 3) for q in range(42)], bone)
-    motes(bpy, flat(bpy, "ember", (1, .3, .1), .5, 16, (1, .32, .08)), 420, .009, ((-16, 16), (-10, 95), (.1, 5)), (1.6, -.9, .35), .5, 3, frames)
+    motes(bpy, flat(bpy, "ember", (1, .3, .1), .5, 16, (1, .32, .08)), 420, .009, ((-16, 16), (-10, 95), (.1, 5)), (.22, -.9, .30), .5, 3, frames)
 
 
 def _gold(bpy, sc, rnd, quality, frames):
@@ -576,7 +576,7 @@ def _gold(bpy, sc, rnd, quality, frames):
     st.wall((34, 43), (34, 58), z + 10, z + 11.6, 2.4, .7)
     st.build(bpy, "watch_tower", pl.stone_material(bpy, "gold_stone"), .03)
     m = flat(bpy, "leaf_mote", (.9, .42, .06), .6, .5, (1, .5, .1))
-    motes(bpy, m, 500, .017, ((-18, 18), (-8, 95), (.1, 6)), (.9, -.7, -.45), .7, 4, frames)
+    motes(bpy, m, 500, .017, ((-18, 18), (-8, 95), (.1, 6)), (.20, -.7, -.35), .7, 4, frames)
 
 
 def _snow(bpy, sc, rnd, quality, frames):
@@ -611,7 +611,7 @@ def _snow(bpy, sc, rnd, quality, frames):
             t = st.arch((-27, y + 5), 7.4, 14, 2.6, math.pi / 2, .9, 1.0, 1.0 if i != 4 else .4)
             st.wall((-27, y - .2), (-27, y + 10.2), t + .7, t + 2.6, 2.9, .8, 0 if i != 4 else .8)
     st.build(bpy, "aqueduct", stone, .035)
-    motes(bpy, flat(bpy, "flake", (.95, .97, 1), .5, .35, (.8, .9, 1)), 2400, .008, ((-16, 16), (-10, 95), (0, 9)), (1.1, -.8, -1.1), .5, 5, frames)
+    motes(bpy, flat(bpy, "flake", (.95, .97, 1), .5, .35, (.8, .9, 1)), 2400, .008, ((-16, 16), (-10, 95), (0, 9)), (.20, -.8, -1.0), .5, 5, frames)
 
 
 def spire(bpy, c, r, z, h, mat, sides=8):

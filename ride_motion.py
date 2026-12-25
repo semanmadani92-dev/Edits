@@ -23,7 +23,7 @@ STOPS = [("swamp", 12.0, 1), ("red", 16.3, -1), ("gold", 20.6, 1), ("snow", 24.9
 TURN, LOOK = .62, 1.55                      # seconds to swing the head out, seconds spent looking there
 SEAT_EYE = np.array([0.0, .06, 2.50])       # eye above the horse's feet, horse frame (it faces -Y; +y is behind)
 HORSE0 = np.array([2.75, 55.75])            # where the horse appears, right of the last camera position
-STOP_Y = 58.0                               # last camera stand in the lake, before the gate
+STOP_Y = 48.0                               # last camera stand in the lake, before the gate
 
 
 def ease(x):
@@ -133,7 +133,7 @@ def solve():
     bob = np.stack([.018 * np.sin(two * phase / 2) * run, .045 * np.sin(two * (phase + .30)) * run ** 1.5, (.060 * np.sin(two * (phase + .10)) + .012 * np.sin(2 * two * phase)) * run ** 1.3], -1)
     lean = curve([(0, 0), (GO, 0), (GO + 3, 1), (31, 1), (35, .1), (DUR, 0)], t)
     seat = np.array([0, -SEAT_EYE[1], SEAT_EYE[2]]) + bob * ride[:, None] + np.stack([0 * t, .16 * lean, -.05 * lean], -1)
-    pitch_r = (-6.5 + 1.9 * np.sin(two * (phase + .36)) * run + 1.5 * lean) + .5 * np.sin(t * 1.3)
+    pitch_r = (-11.0 + 1.9 * np.sin(two * (phase + .36)) * run + 1.5 * lean) + .5 * np.sin(t * 1.3)
     roll_r = 1.3 * np.sin(two * phase / 2 + .6) * run + yaw * -.035
     # looking around: chin follows the sights; the end: up along the gate, then to the academy above it
     pitch_r += np.interp(np.abs(yaw), [0, 20, 70], [0, 3, 8.5])
@@ -154,14 +154,14 @@ def solve():
         return hp + rgt * r + fwd * f + np.array([0, 0, z])
     end, _ = rider(0, int(MOUNTED * FPS))
     g0 = p0[2]
-    foot = curve([(0, p0), (1.55, p0), (2.6, p0 + [.10, .10, 0]), (3.5, p0 + [.35, .35, .02]), (4.35, at(-1.12, .10, 1.62)), (4.95, at(-.88, .02, 1.60)), (5.35, at(-.80, 0, 1.55)),
+    foot = curve([(0, p0), (1.55, p0), (2.6, p0 + [.10, .10, 0]), (3.5, p0 + [.35, .35, .02]), (4.35, at(-1.22, .02, 1.64)), (4.95, at(-1.05, -.04, 1.64)), (5.35, at(-.98, -.05, 1.58)),
                   (5.95, at(-.55, -.02, 2.32)), (6.35, at(-.16, -.04, 2.66)), (MOUNTED, end)], t)
     walk = np.clip(curve([(0, 0), (2.7, 0), (3.2, 1), (4.2, 1), (4.6, 0), (DUR, 0)], t), 0, 1)
     foot[:, 2] += .024 * np.sin(two * 1.9 * t) * walk
     bear = lambda q: math.degrees(math.atan2(q[0] - p0[0], q[1] - p0[1]))
     face = at(.0, .95, 1.55)                 # his neck and head from where we stand
-    yk = [(0, y0), (.75, y0), (1.05, y0 - 1.5), (2.05, bear(face) - 6), (2.5, bear(face)), (3.3, bear(at(0, .7, 1.5))), (4.4, 74), (5.0, 66), (5.5, 62), (6.0, 34), (6.5, 6), (MOUNTED + .2, math.degrees(hh)), (DUR, math.degrees(hh))]
-    pk = [(0, pt0), (.9, pt0), (2.1, -7), (3.3, -3), (4.4, -10), (5.0, -22), (5.5, -26), (6.0, -30), (6.5, -20), (MOUNTED + .3, pitch_r[int(MOUNTED * FPS)]), (DUR, 0)]
+    yk = [(0, y0), (.75, y0), (1.05, y0 - 1.5), (2.05, bear(face) - 6), (2.5, bear(face)), (3.3, bear(at(0, .7, 1.5))), (4.4, 70), (5.0, 68), (5.5, 66), (6.0, 34), (6.5, 6), (MOUNTED + .2, math.degrees(hh)), (DUR, math.degrees(hh))]
+    pk = [(0, pt0), (.9, pt0), (2.1, -7), (3.3, -3), (4.4, -2), (5.0, 3), (5.5, 1), (6.0, -20), (6.5, -20), (MOUNTED + .3, pitch_r[int(MOUNTED * FPS)]), (DUR, 0)]
     yf, pf = gaussian_filter1d(curve(yk, t), 2.0, mode="nearest"), gaussian_filter1d(curve(pk, t), 2.0, mode="nearest")
     rf = curve([(0, roll0), (1, roll0), (2, 0), (5.4, 0), (5.95, 7), (6.4, -3), (MOUNTED, 0), (DUR, 0)], t)
     hold = ease((t - .55) / .6)
@@ -182,7 +182,7 @@ def solve():
 
     # ---- fists on the reins, in the horse's frame: together over the withers; the left one takes the pommel to mount
     sway = np.stack([.010 * np.sin(two * phase / 2 + 1), .035 * np.sin(two * (phase + .22)) * run, .018 * np.sin(two * (phase + .4)) * run], -1)
-    hand = {-1: np.array([.135, .47, 2.02]) + sway, 1: np.array([-.125, .49, 2.03]) + sway * [1, .9, .9]}
+    hand = {-1: np.array([.165, .66, 2.13]) + sway, 1: np.array([-.155, .68, 2.14]) + sway * [1, .9, .9]}
     pull = curve([(0, 0), (33.0, 0), (35.6, 1), (36.8, .4), (DUR, .2)], t)[:, None]
     for sd in hand:
         hand[sd] = hand[sd] + pull * [0, -.13, .07]
