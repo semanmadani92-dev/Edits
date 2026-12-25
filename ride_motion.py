@@ -1,5 +1,5 @@
 """The ride (numpy only): from the last frame of the sword fight, the knight finds the spirit horse, mounts, gallops
-through five more places (each appears as he turns his head) and stops at the academy gate in the lake.
+through five more places (each appears as he turns his head) and stops on the cliff over the academy lake.
 
 solve() returns one row per film frame: which place(s) to render, the camera, the horse and the two hands.
 """
@@ -16,14 +16,14 @@ import places
 
 HERE = Path(__file__).resolve().parent
 FPS, F0 = 30, 2552                          # film frame of row 0: the fight's last frame is 2551
-DUR = 38.6
+DUR = 40.0
 MOUNTED, GO = 6.9, 7.3                      # sitting in the saddle; the horse moves off
 # (place, time its head turn starts, side he turns to: +1 right, -1 left)
-STOPS = [("swamp", 12.0, 1), ("red", 16.3, -1), ("gold", 20.6, 1), ("snow", 24.9, -1), ("lake", 29.2, 1)]
+STOPS = [("swamp", 12.0, 1), ("red", 16.3, -1), ("gold", 20.6, 1), ("snow", 24.9, -1), ("vista", 29.2, 1)]
 TURN, LOOK = .62, 1.55                      # seconds to swing the head out, seconds spent looking there
 SEAT_EYE = np.array([0.0, .06, 2.50])       # eye above the horse's feet, horse frame (it faces -Y; +y is behind)
 HORSE0 = np.array([2.75, 55.75])            # where the horse appears, right of the last camera position
-STOP_Y = 48.0                               # last camera stand in the lake, before the gate
+STOP_Y = 46.5                               # last stand of the horse, just before the cliff breaks off
 
 
 def ease(x):
@@ -73,8 +73,8 @@ def solve():
     yaw, side = np.zeros(n), np.zeros(n)
     for k, (name, ts, sd) in enumerate(STOPS):
         out, back = ts + TURN, ts + TURN + LOOK
-        ang = {"swamp": 74, "red": 70, "gold": 58, "snow": 72, "lake": 40}[name]
-        w = ease((t - ts) / TURN) - ease((t - back) / (.95 if name != "lake" else 1.3))
+        ang = {"swamp": 74, "red": 70, "gold": 58, "snow": 72, "vista": 46}[name]
+        w = ease((t - ts) / TURN) - ease((t - back) / (.95 if name != "vista" else 1.3))
         yaw += sd * ang * w * (1 + .07 * np.sin(np.clip((t - out) / LOOK, 0, 1) * math.pi))
         # a small look the other way first, like a head really turns
         yaw -= sd * 3.0 * np.exp(-((t - ts + .16) / .13) ** 2)
@@ -90,7 +90,7 @@ def solve():
     along = np.zeros(n)
     for k, (name, ts, sd) in enumerate(STOPS):
         starts[k + 1] = s[np.searchsorted(t, ts)] - 2.0
-    # the lake: end exactly before the gate
+    # the last place: end exactly at the edge
     starts[5] = s[-1] - STOP_Y
 
     # ---- the horse's feet in each place
@@ -137,7 +137,7 @@ def solve():
     roll_r = 1.3 * np.sin(two * phase / 2 + .6) * run + yaw * -.035
     # looking around: chin follows the sights; the end: up along the gate, then to the academy above it
     pitch_r += np.interp(np.abs(yaw), [0, 20, 70], [0, 3, 8.5])
-    pitch_r += curve([(0, 0), (30.8, 0), (32.6, 5), (35.6, 9.5), (37.2, 13), (DUR, 13.5)], t)
+    pitch_r += curve([(0, 0), (30.8, 0), (32.6, 4), (34.6, 2), (35.8, 1.5), (DUR, 8.5)], t)
 
     cam, rot = np.full((2, n, 3), np.nan), [[None] * n, [None] * n]
 
@@ -154,7 +154,7 @@ def solve():
         return hp + rgt * r + fwd * f + np.array([0, 0, z])
     end, _ = rider(0, int(MOUNTED * FPS))
     g0 = p0[2]
-    foot = curve([(0, p0), (1.55, p0), (2.6, p0 + [.10, .10, 0]), (3.5, p0 + [.35, .35, .02]), (4.35, at(-1.22, .02, 1.64)), (4.95, at(-1.05, -.04, 1.64)), (5.35, at(-.98, -.05, 1.58)),
+    foot = curve([(0, p0), (1.55, p0), (2.6, p0 + [.10, .10, 0]), (3.5, p0 + [.35, .35, .02]), (4.35, at(-1.62, -.12, 1.66)), (4.95, at(-1.36, -.14, 1.66)), (5.35, at(-1.22, -.12, 1.58)),
                   (5.95, at(-.55, -.02, 2.32)), (6.35, at(-.16, -.04, 2.66)), (MOUNTED, end)], t)
     walk = np.clip(curve([(0, 0), (2.7, 0), (3.2, 1), (4.2, 1), (4.6, 0), (DUR, 0)], t), 0, 1)
     foot[:, 2] += .024 * np.sin(two * 1.9 * t) * walk

@@ -230,7 +230,7 @@ def build(bpy):
     rnd = random.Random(5)
     H.strands = []
     y0, y1 = -1.33, -.52
-    for i in range(5200):
+    for i in range(8200):
         u = rnd.random()
         y = y0 + (y1 - y0) * u
         side = rnd.gauss(.004, .011)
@@ -348,7 +348,7 @@ def build(bpy):
                 cheek.append(g + Vector((s * .004, 0, 0)))
         on_bone(_tube(bpy, f"cheek_{s}", cheek, .006, H.leather), HEAD)
     # reins: rebuilt every frame between bit and hand
-    H.reins = [_tube(bpy, f"rein_{s}", [(0, 0, 0)] * 14, .0062, H.leather, H.root) for s in (-1, 1)]
+    H.reins = [_tube(bpy, f"rein_{s}", [(0, 0, 0)] * 24, .0055, H.leather, H.root) for s in (-1, 1)]
     return H
 
 
@@ -419,17 +419,18 @@ def _mane(H, ph, run, wind, t):
     back = wind * (.35 + .65 * run)
     bounce = math.sin(2 * math.pi * (ph + .05)) * run
     for r, ln, u, side, clump, rn, g1, g2 in H.strands:
+        over = -1 if rn < .30 else 1                                  # a third of it falls to the near side
         wN = max(0.0, min(1.0, (1 - u) / .72))
         wN = wN * wN * (3 - 2 * wN)
         w = math.sin(clump * 2.3) * .5 + g1 * .10
         wave = math.sin(t * 7.5 + clump * .9 + u * 5)
         prev, step = r.copy(), ln / (H.k - 1)
-        d = V((.30 + w * .3 + side * 9, .10, 1.0)).normalized()       # leaves the crest upwards, then falls over
+        d = V((over * (.30 + w * .3) + side * 9, .10, 1.25)).normalized()       # leaves the crest upwards, then falls over
         for j in range(H.k):
             s = j / (H.k - 1)
             p = MN @ prev if wN > .999 else (MN @ prev) * wN + (MR @ prev) * (1 - wN)
             co.extend(p)
-            fall = V((.75 + .35 * w, back * (1.25 + .3 * wave) + .05 * g2, -1.15 + back * (.95 + .25 * wave) + .35 * bounce * s))
+            fall = V((over * (.75 + .35 * w), back * (1.25 + .3 * wave) + .05 * g2, -1.15 + back * (.95 + .25 * wave) + .35 * bounce * s))
             d = (d * (1 - .34) + fall.normalized() * .34 + V((.05 * wave * s, 0, .05 * math.sin(t * 11 + clump) * s * back))).normalized()
             prev = prev + d * step
     out = [co]
@@ -467,7 +468,7 @@ def reins(H, hands):
         pts = cu.data.splines[0].points
         for i, p in enumerate(pts):
             s = i / (len(pts) - 1)
-            q = a.lerp(b, s) + H.Vector((0, 0, -.10 * 4 * s * (1 - s)))
+            q = a.lerp(b, s) + H.Vector((.05 * (1 if a.x > 0 else -1), .0, -.17)) * (4 * s * (1 - s)) + H.Vector((0, 0, .012 * math.sin(s * 9 + a.z * 40)))
             p.co = (*q, 1)
         cu.data.update_tag()
 

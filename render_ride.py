@@ -364,6 +364,7 @@ def main():
             horse.reins(H, [inv @ H.Vector(guard[s][j].tolist()) for s in (1, -1)] if D["t"][i] > ride_motion.MOUNTED - .4 or k
                         else [(-.13, -.40, 1.76), (.13, -.40, 1.76)])
             fov = float(D["fov"][i])
+            sc.view_settings.exposure = .25 + (float(np.interp(D["t"][i], [9.5, 11.6], [0, .85])) if k == 0 else 0)      # eyes adapt to the shade of the ruins
             sc.frame_set(f)
             gc.sun_beams(land, cam, fov, sc, (0, 99, 0), f)
             sc.frame_set(f)
