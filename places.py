@@ -22,7 +22,7 @@ LOOK = {"swamp": dict(sun=-38, sky=.80, tint=(.80, 1.0, .82), haze=(.40, .50, .4
         "gold": dict(sun=-28, sky=1.15, tint=(1.12, .92, .70), haze=(1.0, .72, .38), mist=(15, 520), keep=.65),
         "snow": dict(sun=64, sky=1.0, tint=(.90, .97, 1.08), haze=(.72, .80, .92), mist=(10, 900), keep=.80),
         "lake": dict(sun=24, sky=1.5, tint=(.78, .88, 1.22), haze=(.30, .40, .62), mist=(14, 420), keep=.80),
-        "vista": dict(sun=-64, sky=.62, tint=(.58, .74, 1.12), haze=(.40, .54, .84), mist=(70, 2300), keep=.80)}
+        "vista": dict(sun=-64, sky=.62, tint=(.58, .74, 1.12), haze=(.40, .54, .84), mist=(70, 3300), keep=.84)}
 EDGE_Y, DEEP = 54.0, -92.0                  # the cliff over the great lake: where it breaks off, and the water level below
 ACAD = (4.0, 780.0)                       # the academy rock in the middle of that lake
 GATE_Y = 96.0                               # the academy gate stands across the causeway here
@@ -68,7 +68,8 @@ def height(name, x, y):
         top = path * .6 + 3.8 * np.exp(-((y - 32) / 10.5) ** 2) + .055 * np.clip(y, -80, 60) + side * (.55 * roll + .22 * small) + 5 * ss(16, 60, ax)
         drop = ss(0, 1, (y - edge) / 13)
         bed = DEEP - 1.2 + 2.0 * np.sin(x * .021 + 1) * np.sin(y * .017) + 1.1 * np.sin(x * .047) * np.cos(y * .039 + 2)
-        shore = 260 * ss(620, 1250, np.abs(x + 40 + 120 * np.sin(y * .0021))) * (1 + .35 * broad * .5) + (300 + 110 * np.sin(x * .0034 + 1) + 60 * np.sin(x * .0081) + 28 * np.sin(x * .019 + 2)) * ss(2300, 3300, y)
+        ridge = 1 - np.abs(np.sin(x * .0062 + 1.3 * np.sin(y * .0017))) * .55 - np.abs(np.sin(x * .017 + y * .006)) * .22 - np.abs(np.sin(x * .041 - y * .013)) * .10
+        shore = ridge * 330 * ss(620, 1250, np.abs(x + 40 + 120 * np.sin(y * .0021))) * (1 + .35 * broad * .5) + (300 + 110 * np.sin(x * .0034 + 1) + 60 * np.sin(x * .0081) + 28 * np.sin(x * .019 + 2)) * 1.35 * ridge * ss(2100, 3300, y)
         ang = np.arctan2(y - ACAD[1], x - ACAD[0])
         crag = .08 * np.sin(ang * 5 + 1) + .05 * np.sin(ang * 11 + .4) + .035 * np.abs(np.sin(ang * 23 + 2)) + .02 * np.sin(ang * 41)
         # headlands closing the view on both sides, broken into steps and gullies
@@ -778,9 +779,9 @@ def _vista(bpy, sc, rnd, quality, frames):
     edge = EDGE_Y + 2.2 * np.sin(X * .17 + .5) + 1.2 * np.sin(X * .43) + 26 * ss(9, 60, np.abs(X)) * (.6 + .5 * np.sin(X * .05 + 1))
     near = ss(60, 10, np.abs(X)) * ss(-20, -5, Y) * ss(2.5, -.5, Y - edge)
     off, patch = ss(.7, 1.9, np.abs(X)), .5 + .5 * np.sin(X * .37 + 1.1) * np.cos(Y * .29)
-    ahead = ss(EDGE_Y - 7, EDGE_Y - 4, Y)                       # past the horse the path runs out into grass
-    density(o, "d_grass", near * np.maximum(off, ahead) * (10 + 30 * patch))
-    density(o, "d_flower", near * np.maximum(off, ahead) * .5 * ss(.45, .9, patch))
+    ahead = ss(43.4, 45.5, Y)                       # past the horse the path runs out into grass
+    density(o, "d_grass", near * np.maximum(off, ahead) * (24 + 34 * patch))
+    density(o, "d_flower", near * np.maximum(off, ahead) * .4 * ss(.45, .9, patch))
     density(o, "d_shrub", near * ss(2, 5, np.abs(X)) * .22)
     shr = pl.mix_collection(bpy, "mix_shrubs", [pl.import_variants(bpy, a) for a in ("shrub_02", "shrub_04")])
     retint(bpy, shr, lambda nt, p, c, n: multiply(nt, c, (2.6, 1.05, .28)))
@@ -821,19 +822,24 @@ def _vista(bpy, sc, rnd, quality, frames):
     vs = []
     for sd in range(5):
         r2, bm_v, bm_f = random.Random(40 + sd), [], []
-        lean, sides, nl = (r2.uniform(-.16, .16), r2.uniform(-.16, .16)), 9, 14
-        off = [r2.uniform(.6, 1.35) for _ in range(sides)]
+        lean, sides, nl = (r2.uniform(-.16, .16), r2.uniform(-.16, .16)), 44, 110
+        fr = mathutils.noise.fractal
         for j in range(nl + 1):
             t = j / nl
             for k in range(sides):
                 a = 2 * math.pi * k / sides
-                rr = .17 * off[k] * (1 - t) ** .62 * (1 + .22 * math.sin(j * 1.7 + k * 2.1 + sd) + r2.uniform(-.07, .07)) + .004
+                p = mathutils.Vector((math.cos(a) * .9 + sd * 7, math.sin(a) * .9, t * 2.6))
+                rib = abs(mathutils.noise.noise(mathutils.Vector((math.cos(a) * 2.4, math.sin(a) * 2.4 + sd * 5, t * 1.1))))      # upright cracks
+                step = .10 * math.floor(3.2 * mathutils.noise.noise(p * 1.3) + 5 * t) / 5                                      # broken ledges
+                rr = .17 * (1 - t) ** .62 * (1.08 + .75 * fr(p * 1.6, .9, 2.1, 6) - .55 * rib - step) + .003
+                rr = max(.003, rr)
                 bm_v.append((rr * math.cos(a) + lean[0] * t * t, .8 * rr * math.sin(a) + lean[1] * t * t, t))
         for j in range(nl):
             for k in range(sides):
                 bm_f.append((j * sides + k, j * sides + (k + 1) % sides, (j + 1) * sides + (k + 1) % sides, (j + 1) * sides + k))
         me = bpy.data.meshes.new(f"needle_{sd}")
         me.from_pydata(bm_v, [], bm_f)
+        me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
         vs.append(bpy.data.objects.new(f"needle_{sd}", me))
     nm = bpy.data.materials.new("needle")
     nn = nm.node_tree
