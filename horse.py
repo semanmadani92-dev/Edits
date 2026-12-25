@@ -170,9 +170,10 @@ def build(bpy):
     from mathutils.bvhtree import BVHTree
     fetch()
     with bpy.data.libraries.load(str(SRC)) as (a, b):
-        b.objects = ["Armature", "Plane", "BezierCurve.005", "BezierCurve", "Sphere", "Sphere.002"]
+        names = ["Armature", "Plane", "Sphere", "Sphere.002"]
+        b.objects = list(names)
         b.images = [i for i in a.images if i.startswith("HorseMain4k")]
-    ob = {o.name: o for o in b.objects}
+    ob = dict(zip(names, b.objects))              # their names may have changed on the way in
     H = Horse()
     link = bpy.context.scene.collection.objects.link
     H.root = bpy.data.objects.new("horse", None)
@@ -185,8 +186,7 @@ def build(bpy):
     H.fit.parent, H.fit.matrix_basis = H.root, fit
     H.arm, H.loc0 = arm, H.fit.location.z
     for n, o in ob.items():
-        if n not in ("BezierCurve.005", "BezierCurve"):
-            link(o)
+        link(o)
     arm.parent = H.fit
     arm.hide_render = True
     if body.parent != arm:
@@ -246,6 +246,7 @@ def build(bpy):
     H.mane = bpy.data.objects.new("mane", cd)
     cd.materials.append(mane_mat(bpy))
     link(H.mane)
+    H.mane.parent = H.root
     H.k = k
 
     # ---- antlers: two short crystal beams with tines
@@ -309,6 +310,7 @@ def build(bpy):
     H.tail_ob = bpy.data.objects.new("tail", cd)
     cd.materials.append(H.mane.data.materials[0])
     link(H.tail_ob)
+    H.tail_ob.parent = H.root
     H.tail0 = arm.pose.bones[TAIL[0]].matrix.copy()
     H.update = bpy.context.view_layer.update
     H.Vector, H.Matrix = Vector, Matrix
@@ -346,7 +348,7 @@ def build(bpy):
                 cheek.append(g + Vector((s * .004, 0, 0)))
         on_bone(_tube(bpy, f"cheek_{s}", cheek, .006, H.leather), HEAD)
     # reins: rebuilt every frame between bit and hand
-    H.reins = [_tube(bpy, f"rein_{s}", [(0, 0, 0)] * 14, .0062, H.leather) for s in (-1, 1)]
+    H.reins = [_tube(bpy, f"rein_{s}", [(0, 0, 0)] * 14, .0062, H.leather, H.root) for s in (-1, 1)]
     return H
 
 
@@ -381,7 +383,7 @@ def gait(ph, run):
 
 
 def pose(H, ph, run=1.0, neck_yaw=0.0, wind=1.0, t=0.0, dip=0.0):
-    """Set the horse for one frame. Returns (body rise, body pitch) already applied to the rig."""
+    """Set the horse for one frame. Returns the strand positions of mane and tail for set_strands()."""
     legs, b, n = gait(ph, run)
     pitch, rise = math.radians(4.2) * b, .062 * b
     H.fit.rotation_euler[0] = -pitch
@@ -403,13 +405,13 @@ def pose(H, ph, run=1.0, neck_yaw=0.0, wind=1.0, t=0.0, dip=0.0):
     _bone(H, TAIL[0], rad(38 * run + 6 * b))
     _bone(H, TAIL[1], rad(26 * run + 9 * math.sin(2 * math.pi * ph - 1.2) * run))
     H.update()
-    _mane(H, ph, run, wind, t)
+    return _mane(H, ph, run, wind, t)
 
 
 def _mane(H, ph, run, wind, t):
     """Move every strand with the neck under it and let it lag, lift and wave in the wind."""
     pbN, pbR = H.arm.pose.bones[NECK], H.arm.pose.bones[ROOT]
-    W = H.arm.matrix_world
+    W = H.root.matrix_world.inverted() @ H.arm.matrix_world          # everything here is in the horse's own frame
     inv = H.fit0.inverted()
     MN = W @ pbN.matrix @ H.neck0.inverted() @ inv
     MR = W @ pbR.matrix @ H.root0.inverted() @ inv
@@ -430,8 +432,7 @@ def _mane(H, ph, run, wind, t):
             fall = V((.75 + .35 * w, back * (1.25 + .3 * wave) + .05 * g2, -1.15 + back * (.95 + .25 * wave) + .35 * bounce * s))
             d = (d * (1 - .34) + fall.normalized() * .34 + V((.05 * wave * s, 0, .05 * math.sin(t * 11 + clump) * s * back))).normalized()
             prev = prev + d * step
-    H.mane.data.attributes["position"].data.foreach_set("vector", co)
-    H.mane.data.update_tag()
+    out = [co]
     MT, co = W @ H.arm.pose.bones[TAIL[0]].matrix @ H.tail0.inverted() @ inv, []
     RT = MT.to_3x3()
     lift = back * .9 + .25 * bounce
@@ -445,17 +446,65 @@ def _mane(H, ph, run, wind, t):
             d = (d * .62 + (RT @ fall.normalized()) * .38).normalized()
             p = p + d * (ln / 11)
             co.extend(p)
-    H.tail_ob.data.attributes["position"].data.foreach_set("vector", co)
-    H.tail_ob.data.update_tag()
+    return out + [co]
+
+
+def set_strands(H, now, vel=None):
+    """Write strand positions (and their speed in m/s, for motion blur)."""
+    for o, a, v in zip((H.mane, H.tail_ob), now, vel or (None, None)):
+        o.data.attributes["position"].data.foreach_set("vector", a)
+        if v is not None:
+            at = o.data.attributes.get("velocity") or o.data.attributes.new("velocity", "FLOAT_VECTOR", "POINT")
+            at.data.foreach_set("vector", v)
+        o.data.update_tag()
 
 
 def reins(H, hands):
-    """Leather from the bit through each fist (world positions), hanging a little."""
+    """Leather from the bit through each fist (positions in the horse's frame), hanging a little."""
+    inv = H.root.matrix_world.inverted()
     for cu, e, h in zip(H.reins, H.bits, hands):
-        a, b = e.matrix_world.translation, H.Vector(h)
+        a, b = inv @ e.matrix_world.translation, H.Vector(h)
         pts = cu.data.splines[0].points
         for i, p in enumerate(pts):
             s = i / (len(pts) - 1)
             q = a.lerp(b, s) + H.Vector((0, 0, -.10 * 4 * s * (1 - s)))
             p.co = (*q, 1)
         cu.data.update_tag()
+
+
+def dissolve(bpy, mats):
+    """Give materials a way to form out of blue light: returns the value sockets (0 = not there, 1 = solid)."""
+    socks = []
+    for m in mats:
+        nt = m.node_tree
+        out = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+        src = out.inputs["Surface"].links[0].from_socket
+        N, L = nt.nodes.new, nt.links.new
+        val, geo, noi = N("ShaderNodeValue"), N("ShaderNodeNewGeometry"), N("ShaderNodeTexNoise")
+        noi.inputs["Scale"].default_value, noi.inputs["Detail"].default_value = 5.5, 6
+        L(geo.outputs["Position"], noi.inputs["Vector"])
+        rng = N("ShaderNodeMapRange")                       # noise .25-.75 -> 0-1
+        rng.inputs["From Min"].default_value, rng.inputs["From Max"].default_value = .27, .73
+        L(noi.outputs[0], rng.inputs["Value"])
+        sub, solid, edge = N("ShaderNodeMath"), N("ShaderNodeMapRange"), N("ShaderNodeMapRange")
+        sub.operation = "SUBTRACT"
+        L(val.outputs[0], sub.inputs[0])
+        L(rng.outputs[0], sub.inputs[1])
+        solid.inputs["From Min"].default_value, solid.inputs["From Max"].default_value = 0, .02
+        edge.inputs["From Min"].default_value, edge.inputs["From Max"].default_value = .22, 0
+        L(sub.outputs[0], solid.inputs["Value"])
+        L(sub.outputs[0], edge.inputs["Value"])
+        em, tr, add, mix, st = N("ShaderNodeEmission"), N("ShaderNodeBsdfTransparent"), N("ShaderNodeAddShader"), N("ShaderNodeMixShader"), N("ShaderNodeMath")
+        em.inputs["Color"].default_value = (.12, .42, 1, 1)
+        st.operation = "MULTIPLY"
+        st.inputs[1].default_value = 7.0
+        L(edge.outputs[0], st.inputs[0])
+        L(st.outputs[0], em.inputs["Strength"])
+        L(src, add.inputs[0])
+        L(em.outputs[0], add.inputs[1])
+        L(solid.outputs[0], mix.inputs[0])
+        L(tr.outputs[0], mix.inputs[1])
+        L(add.outputs[0], mix.inputs[2])
+        L(mix.outputs[0], out.inputs["Surface"])
+        socks.append(val.outputs[0])
+    return socks

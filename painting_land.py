@@ -642,7 +642,7 @@ def build_far(bpy, rnd):
 
 def setup_world(bpy, sc):
     """8k late-afternoon sky (CC0), rotated so the sun stands ahead-left of the footpath."""
-    hdr = next((PH / "hdri").glob("*.hdr"))
+    hdr = next((PH / "hdri").glob("qwantani_late_afternoon_puresky*.hdr"))     # other places keep their skies there too
     w = bpy.data.worlds.new("land_sky")
     sc.world = w
     nt = w.node_tree
