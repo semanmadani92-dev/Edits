@@ -22,6 +22,7 @@ def main():
     ap.add_argument("--frames", default="24-131")
     ap.add_argument("--size", default="540x960")
     ap.add_argument("--samples", type=int, default=24)
+    ap.add_argument("--device", choices=("cpu", "gpu"), default="cpu")
     a = ap.parse_args()
     import bpy
     from mathutils import Matrix, Vector
@@ -30,7 +31,7 @@ def main():
     import voodoo_shots as v
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    sc = render_ride.setup(bpy, SimpleNamespace(size=a.size, samples=a.samples, noise=.05, device="cpu", threads=2, need_gpu=False))
+    sc = render_ride.setup(bpy, SimpleNamespace(size=a.size, samples=a.samples, noise=.05, device=a.device, threads=2 if a.device == "cpu" else 0, need_gpu=a.device == "gpu"))
     sc.render.use_motion_blur = False
     sc.world = bpy.data.worlds.new("black")
     sc.world.node_tree.nodes["Background"].inputs[0].default_value = (0, 0, 0, 1)
