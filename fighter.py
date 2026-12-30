@@ -270,12 +270,13 @@ def make_our_arms(bpy):
     return parts
 
 
-def make_dark_knight(bpy):
+def make_dark_knight(bpy, prefix="E_", M=None, dark=True):
+    """A full knight in movable parts. dark=False (with the bright materials of armor.py) makes our own knight: no crown, a plume."""
     armor._init()
     V = armor.Vector
-    M = dark_materials(bpy)
+    M = M or dark_materials(bpy)
     names = ["pelvis", "chest", "head"] + [a + s for a in ("thigh", "knee", "shin", "foot", "tasset") for s in "RL"] + ARM_PARTS
-    parts = _parts(bpy, "E_", names)
+    parts = _parts(bpy, prefix, names)
     org = {"pelvis": PELV, "chest": WAIST, "head": NECK}
     for s, n in ((-1, "R"), (1, "L")):
         org["thigh" + n] = (HIP[0] * s,) + tuple(HIP[1:])
@@ -308,32 +309,35 @@ def make_dark_knight(bpy):
     root, piv = armor.make_knight(bpy, "dk")
     armor._sword, armor._arm = sw, arm
     for o in [o for o in set(bpy.data.objects) - before if o.type == "MESH"]:
-        if any(k in o.name for k in ("tabard", "plume")):
+        if "tabard" in o.name or (dark and "plume" in o.name):
             bpy.data.objects.remove(o)                 # the cloth is simulated (fight_cloth.py)
-        elif "helm" in o.name:
+        elif "helm" in o.name or "plume" in o.name:
             cut(bpy, o, lambda c, a, b: "head", parts, org)
         else:
             cut(bpy, o, body, parts, org)
-    for o in [o for o in set(bpy.data.objects) - before if o.type == "EMPTY" and not o.name.startswith("E_")]:
+    for o in [o for o in set(bpy.data.objects) - before if o.type == "EMPTY" and o not in parts.values()]:
         bpy.data.objects.remove(o)
-    _arms(bpy, parts, M, "E_")
+    _arms(bpy, parts, M, prefix)
     armor._materials = mats
-    sword(bpy, parts["sword"], "E_sword", M, GSW, True)
+    sword(bpy, parts["sword"], prefix + "sword", M, GSW if dark else LSW, dark)
 
     # padding inside the joints
     for s, n in ((-1, "R"), (1, "L")):
         mb = armor._MB()
         armor._tube(mb, [V((0, .004, .04 - .44 * i / 10)) for i in range(11)], lambda t, th: (.062 - .020 * t, .066 - .022 * t), up0=V((0, -1, 0)), nr=18, cap_end=True, cap_start=True)
-        mb.build(bpy, "E_hose" + n, [M["dark"]], parts["thigh" + n])
+        mb.build(bpy, prefix + "hose" + n, [M["dark"]], parts["thigh" + n])
         mb = armor._MB()
         armor._sphere(mb, V((0, 0, 0)), .050, .052, .052)
-        mb.build(bpy, "E_kneepad" + n, [M["dark"]], parts["knee" + n])
+        mb.build(bpy, prefix + "kneepad" + n, [M["dark"]], parts["knee" + n])
         mb = armor._MB()
         armor._tube(mb, [V((0, .004, -.44 * i / 10)) for i in range(11)], lambda t, th: (.042 - .010 * t, .044 - .010 * t), up0=V((0, -1, 0)), nr=16, cap_end=True, cap_start=True)
-        mb.build(bpy, "E_sock" + n, [M["dark"]], parts["shin" + n])
+        mb.build(bpy, prefix + "sock" + n, [M["dark"]], parts["shin" + n])
     mb = armor._MB()
     armor._tube(mb, [V((0, 0, -.13 + .34 * i / 10)) for i in range(11)], lambda t, th: (.128, .096), up0=V((0, 1, 0)), nr=24, cap_end=True, cap_start=True)
-    mb.build(bpy, "E_belly", [M["dark"]], parts["pelvis"])
+    mb.build(bpy, prefix + "belly", [M["dark"]], parts["pelvis"])
+
+    if not dark:
+        return parts
 
     # helm crest: a crown of swept-back blades, gilt band, ember eyes behind the slit
     HC = V((0, 0.006, 1.705)) - V(NECK)
