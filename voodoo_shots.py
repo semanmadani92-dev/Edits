@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-LENGTH = {"side": 54, "front": 40, "cliff": 112, "eyes": 48, "orbit": 48, "hang": 150, "pull": 60, "yank": 72, "cut": 48, "free": 132}
+LENGTH = {"side": 54, "front": 40, "cliff": 112, "eyes": 48, "orbit": 48, "hang": 150, "pull": 60, "yank": 72, "cut": 48, "free": 132, "palm": 62}
 PLACE = {"side": "gold", "front": "red", "cliff": "vista"}
 
 
@@ -409,6 +409,143 @@ def string_shot(bpy, sc, a, shot, todo):
         yield n
 
 
+def palm_shot(bpy, sc, a, shot, todo):
+    """Night: our knight, small as a toy, sits slumped in the palm of a giant gauntlet; the fingers slowly close around him."""
+    import numpy as np
+    import armor
+    import hero
+    import threads
+    from mathutils import Matrix, Vector
+    G = 14.0                                                   # the hand is this many times too big for him
+    w = bpy.data.worlds.new("night")
+    sc.world = w
+    w.node_tree.nodes["Background"].inputs[0].default_value = (.0016, .0020, .0040, 1)
+    armor._init()
+    old, hands = armor._FINGERS, []
+    for curl in ((10, 12, 8), (34, 40, 26)):                    # the same hand twice: open and closing
+        armor._FINGERS = [(*f[:6], tuple(curl)) for f in old]
+        piv = armor._empty(bpy, f"giant{curl[0]}")
+        armor._build_hand(bpy, 1, piv, f"giant{curl[0]}", vamb_len=.34)
+        hands.append(piv)
+    armor._FINGERS = old
+    R0 = Matrix(((-1, 0, 0), (0, 0, -1), (0, -1, 0))).to_4x4()   # palm up, fingers away from us
+    for q in hands:
+        q.matrix_world = Matrix.Rotation(math.radians(6), 4, "X") @ R0 @ Matrix.Scale(G, 4)
+    pairs = []
+    for o, c in zip(sorted(hands[0].children_recursive, key=lambda q: q.name), sorted(hands[1].children_recursive, key=lambda q: q.name)):
+        c.hide_render = True
+        if o.type == "MESH":
+            A, B = (np.array([v.co for v in q.data.vertices], "f4") for q in (o, c))
+            assert A.shape == B.shape
+            pairs.append((o, A, B))
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    from mathutils.bvhtree import BVHTree
+    vs, fs, k = [], [], 0
+    for o, A, _ in pairs:
+        M = np.array(o.matrix_world)
+        vs.append(A @ M[:3, :3].T + M[:3, 3])
+        fs += [tuple(i + k for i in p.vertices) for p in o.data.polygons]
+        k += len(A)
+    tree = BVHTree.FromPolygons(np.vstack(vs).tolist(), fs)
+
+    def ground(x, y):
+        h = tree.ray_cast((x, y, 3.0), (0, 0, -1))[0]
+        return h.z if h else -9.0
+    SY = .055 * G                                             # the middle of the palm
+    seat = max(ground(x, SY + y) for x in (-.15, 0, .15) for y in (-.1, 0, .1))
+    K = hero.make(bpy)
+    root = bpy.data.objects.new("toy", None)
+    sc.collection.objects.link(root)
+    root.location = (0, SY, 0)
+    for o in K.values():
+        o.parent = root
+    for o in K["sword"].children_recursive:
+        o.hide_render = True
+    C = hero.Cape(bpy, root)
+    mat, power = string_mat(bpy, 0.0)
+    body = threads.Body(bpy, K)
+    TIE = [("head", (-.05, .02, .24)), ("head", (.05, .02, .24)), ("upperR", (-.09, 0, -.02)), ("upperL", (.09, 0, -.02)), ("foreR", (-.05, 0, -.12)), ("foreL", (.05, 0, -.12)),
+           ("kneeR", (-.03, -.08, .04)), ("kneeL", (.03, -.08, .04))]
+    import horse
+    TH = [horse._tube(bpy, f"string_{i}", [(0, 0, 0)] * 2, .0034, mat) for i in range(len(TIE))]
+    cam = camera(bpy, sc)
+
+    def lamp(name, e, col, loc, to, size):
+        l = bpy.data.lights.new(name, "AREA")
+        l.energy, l.color, l.size = e, col, size
+        o = bpy.data.objects.new(name, l)
+        o.location, o.rotation_euler = loc, (Vector(to) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+        sc.collection.objects.link(o)
+        return l
+    mid = (0, SY, .5)
+    lamp("moon", 210, (.55, .68, 1), (-4.5, SY + 3.5, 4.0), mid, 1.6)
+    lamp("ember", 170, (1, .32, .10), (3.8, SY + 3.0, 2.2), mid, 1.2)
+    lamp("above", 95, (1, .42, .18), (.2, SY - .6, 4.6), mid, .7)
+
+    def pose(n):
+        t = n / 30
+        br, sw = math.sin(t * 2.2), math.sin(t * 1.3 + .5)
+        P = hero.torso(np.array([0, .10, seat + .15]), 20 + 1.5 * br, 3 * sw, (5 * sw, 34 + 2 * br))
+        gz = lambda x, y: max(ground(x, SY + y), seat - .25)
+        hero.legs(P, {s: np.array([.35 * s, -.35, 1.0]) for s in (-1, 1)}, {-1: np.array([-.21, -.60, gz(-.21, -.60) + .09]), 1: np.array([.24, -.50, gz(.24, -.50) + .09])}, (-14, 16), 0)
+        g = {s: np.array([.47 * s, -.12, seat + .22 + .01 * br]) for s in (-1, 1)}
+        hero.arms(P, g, {s: np.array([.25 * s, -1, -.15]) for s in (-1, 1)}, {s: np.array([0, -.3, -1]) for s in (-1, 1)})
+        cape = C.points(P["chest"], t * .3 + 1, .03, 1.25, .15).reshape(C.NV + 1, C.NU + 1, 3)
+        for i in range(C.NU + 1):                               # what would hang through the hand lies on it
+            over = 0.0
+            for j in range(C.NV + 1):
+                p = cape[j, i]
+                y = p[1] + over
+                h = gz(p[0], y) + .02
+                if p[2] < h:
+                    over, y = h - p[2], p[1] + h - p[2]
+                    p[2] = max(gz(p[0], y), seat - .1) + .02 + .012 * math.sin(i * 1.1 + j * .5)
+                p[1] = y
+        return P, cape.reshape(-1, 3)
+    P0 = pose(0)[0]
+    tops = []
+    for name, off in TIE:                                       # straight up, moved aside until nothing of him is in the way
+        c, M = np.asarray(P0[name][0]), np.asarray(P0[name][1])
+        p, best = c + M @ np.array(off), None
+        sd = math.copysign(1, p[0])
+        for r_ in np.arange(0, 3.4, .3):
+            for q in ((sd * r_, 0), (sd * r_, -.5 * r_), (0, -r_), (sd * r_, .5 * r_)):
+                e = np.array([p[0] + q[0], p[1] + q[1], 9.0])
+                if best is None and body.at(P0).hit(p + threads.norm(e - p) * .05, e, ("sword",), .006) is None:
+                    best = e
+        print("toy string", name, "clean" if best is not None else "LEFT OUT")
+        tops.append(best)
+
+    def camera_at(n):
+        k = ease(n / 61)
+        return np.array([.95 - 1.15 * k, SY - 3.7 + .75 * k, 2.55 - .55 * k]), np.array([0, SY + .05, .62 + .10 * k])
+    for n in sorted({n + d for n in todo for d in (-1, 0, 1)}):
+        hero.put(K, pose(n)[0], n)
+        p, to = camera_at(n)
+        aim(cam, p.tolist(), to.tolist(), -3 + 5 * n / 61)
+        cam.data.angle_y, cam.data.dof.focus_distance, cam.data.dof.aperture_fstop = math.radians(46), float(np.linalg.norm(to - p)), 2.0
+        for o, q in ((cam, "location"), (cam, "rotation_quaternion"), (cam.data, "lens"), (cam.data.dof, "focus_distance")):
+            o.keyframe_insert(q, frame=n)
+    for n in todo:
+        P, cape = pose(n)
+        C.set(cape)
+        k = .9 * ease((n - 8) / 50)
+        for o, A, B in pairs:
+            o.data.vertices.foreach_set("co", (A * (1 - k) + B * k).ravel())
+            o.data.update()
+        power.default_value = 5.0
+        for c, (name, off), e in zip(TH, TIE, tops):
+            p = np.asarray(P[name][0]) + np.asarray(P[name][1]) @ np.array(off)
+            if e is None:
+                e = p = np.array([0, 0, -50.0])
+            for q, v in zip(c.data.splines[0].points, (p, e + [0, 0, .01])):
+                q.co = (v[0], v[1] + SY, v[2], 1)
+            c.data.update_tag()
+        sc.frame_set(n)
+        yield n
+
+
 def hero_arm_names():
     return [p + s for p in ("upper", "elbow", "fore", "hand") for s in "RL"] + ["sword"]
 
@@ -438,7 +575,7 @@ def main():
     if not todo:
         return
     t0 = time.time()
-    for n in (ride_shot if a.shot in PLACE else string_shot if a.shot in ('hang', 'pull', 'yank', 'cut', 'free') else fight_shot)(bpy, sc, a, a.shot, todo):
+    for n in (ride_shot if a.shot in PLACE else string_shot if a.shot in ('hang', 'pull', 'yank', 'cut', 'free') else palm_shot if a.shot == 'palm' else fight_shot)(bpy, sc, a, a.shot, todo):
         tmp = out / f"part_{a.shot}_{n:04d}.png"
         sc.render.filepath = str(tmp)
         bpy.ops.render.render(write_still=True)

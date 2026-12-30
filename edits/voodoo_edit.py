@@ -25,12 +25,13 @@ R = lambda t: (t - 85.03) * 30                                      # film time 
 F = lambda t: (t - 63.0) * 30                                       # film time -> picture of the fight
 
 # (song time, shot, first picture, last picture, speed curve 0 even / 1 rush at the end / -1 slam then slow)
-CUTS = [(A0, "hang", 0, 118, 0), (v(12), "pull", 0, 59, 0), (v(17), "eyes", 0, 26, 0), (v(20), "hang", 92, 149, 0), (v(24), "pull", 6, 59, 0),
-        (B0, "eyes", 22, 47, 0), (b(-4), "yank", 0, 34, 0), (b(-1), "cut", .3, 12, 0), (b(0), "cut", 12, 47, -1), (b(2), "orbit", 0, 47, 0)]
+CUTS = [(A0, "hang", 0, 118, 0), (v(12), "pull", 0, 59, 0), (v(17), "eyes", 0, 26, 0), (v(19), "palm", 0, 61, 0), (v(24), "pull", 6, 59, 0),
+        (B0, "eyes", 22, 47, 0), (b(-4), "yank", 0, 34, 0), (b(-1), "cut", .3, 12, 0), (b(0), "cut", 12, 20, 0), (b(1), "cut", 20, 47, -1), (b(2), "orbit", 0, 47, 0)]
 HITS = [(5, 64.95), (6, 65.43), (8, 67.43), (10, 68.43), (12, 69.43), (14, 70.76), (18, 72.70), (20, 74.76), (22, 75.42), (24, 76.75), (26, 77.6)]
 CUTS += [(b(p), FILM, F(s), F(t), 1) for (p, s), (_, t) in zip(HITS, HITS[1:])]
 CUTS += [(b(19), "yank", 4, 20, 0), (b(19.5), FILM, F(74.35), F(74.76), 1), (b(26), "side", 0, 53, 0), (b(30), "front", 0, 39, 0)]
 CUTS += [(b(33 + 1.75 * i), RIDE, R(t - .55), R(t + .75), 0) for i, t in enumerate((97.34, 101.64, 105.94, 110.24))]
+CUTS += [(b(36), "pull", 13, 20, 0), (b(36.5), RIDE, R(105.94 + .05), R(105.94 + .75), 0)]
 CUTS += [(b(40 + .5 * i), k, p, q, 0) for i, (k, p, q) in enumerate([("yank", 6, 14), (FILM, F(68.35), F(68.6)), ("eyes", 34, 42), (FILM, F(70.7), F(70.95)),
                                                                   ("cut", 9, 18), ("orbit", 20, 30), ("front", 24, 34), (FILM, F(76.7), F(76.95))])]
 CUTS += [(b(44), "free", 0, 131, 0)]
@@ -49,7 +50,7 @@ def index(work):
         m = re.match(r"([a-z]+)_(\d+)\.png$", os.path.basename(p))
         if m:
             out.setdefault(m[1], {})[int(m[2])] = p
-    for d in ("t10", "t9", "t4", "t1", "draft"):                           # rough stand-ins, only for shots with no good picture close by
+    for d in ("t21", "t10", "t9", "t4", "t1", "draft"):                           # rough stand-ins, only for shots with no good picture close by
         for p in sorted(glob.glob(f"{work}/{d}/*.png")):
             m = re.match(r"([a-z]+)_(\d+)\.png$", os.path.basename(p))
             if m and not any(abs(k - int(m[2])) < 3 for k in out.get(m[1], {})):
@@ -91,6 +92,70 @@ def picture(shot, x):
     return cv2.addWeighted(a, 1 - t, c, t, 0)
 
 
+def blade(n):
+    """Hilt and tip of the sword in the picture of the shot "cut" at time n, in shares of width and height."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import voodoo_shots as vs
+    c, M = (np.asarray(q, float) for q in vs.string_pose("cut", n)["sword"])
+    p, to, fov, roll = vs.string_state("cut", n)[2]
+    f = (to - p) / np.linalg.norm(to - p)
+    x = np.cross(f, [0, 0, 1.0])
+    x /= np.linalg.norm(x)
+    y = np.cross(x, f)
+    a = math.radians(roll)
+    x, y = x * math.cos(a) + y * math.sin(a), y * math.cos(a) - x * math.sin(a)
+    out = []
+    for r in (.30, 1.10):
+        d = c + M[:, 2] * r - p
+        s = .5 / math.tan(math.radians(fov) / 2) / (d @ f)
+        out.append((.5 + (d @ x) * s * 16 / 9, .5 - (d @ y) * s))
+    return out
+
+
+def slash(f, n):
+    """A burning crescent where the sword has just been, and sparks where it cut the strings."""
+    if not 7 <= n < 30:
+        return f
+    m = np.linspace(7, min(n, 17.5), 60)
+    P = np.array([blade(q) for q in m]) * [W, H]
+    age = n - m
+    glow = np.zeros((H, W), "f4")
+    core = np.zeros((H, W), "f4")
+    fade = min(1.0, max(0.0, (30 - n) / 11))
+    for i in range(len(m) - 1):
+        a = math.exp(-age[i] / 5.5) * fade
+        if a < .01:
+            continue
+        (h0, t0), (h1, t1) = P[i], P[i + 1]
+        thin = .02 + .15 * math.exp(-age[i] / 3.5)               # broad at the blade, a hair at the tail
+        for lo, img, k in ((1 - 4.2 * thin, glow, .16 * a), (1 - 2.9 * thin, glow, .32 * a), (1 - 1.9 * thin, glow, .55 * a), (1 - thin, core, a)):
+            q = np.array([h0 + (t0 - h0) * lo, t0, t1, h1 + (t1 - h1) * lo])
+            lay = np.zeros((H, W), "u1")
+            cv2.fillConvexPoly(lay, (q * 16).round().astype(int), 255, cv2.LINE_AA, 4)
+            np.maximum(img, lay.astype("f4") / 255 * k, out=img)
+    s = W / 1080
+    glow = cv2.GaussianBlur(glow, (0, 0), 7 * s + .3)
+    core = cv2.GaussianBlur(core, (0, 0), 1.6 * s + .3)
+    halo = cv2.resize(cv2.GaussianBlur(cv2.resize(core, (W // 4, H // 4)), (0, 0), 14 * s + .3), (W, H))
+    sp = np.zeros((H, W), "f4")
+    rng = np.random.default_rng(5)
+    for i in range(110):
+        b0 = rng.uniform(10.5, 16.5)
+        t = (n - b0) / 30
+        vx, vy, life, r = rng.normal(0, .55), rng.uniform(-.75, .15), rng.uniform(.18, .5), rng.uniform(.62, 1)
+        if not 0 < t < life:
+            continue
+        (h0, t0) = np.array(blade(b0))
+        x, y = h0 + (t0 - h0) * r
+        at = lambda q: (int((x + vx * q) * W * 16), int((y + (vy * q + 1.1 * q * q) * .6) * H * 16))
+        cv2.line(sp, at(t), at(max(0, t - .035)), 1 - t / life, max(1, int(3 * s)), cv2.LINE_AA, 4)
+    halo2 = cv2.GaussianBlur(sp, (0, 0), 6 * s + .3)
+    for img, col, k in ((glow, (.10, .42, 1.0), 1.0), (halo, (.08, .34, 1.0), 1.5), (core, (.80, .95, 1.0), 1.5), (sp, (.45, .8, 1.0), 1.3), (halo2, (.05, .3, 1.0), 1.4)):
+        f = f + img[..., None] * np.array(col, "f4") * k
+    return f
+
+
 def init(work, w, h):
     global IDX, KEYS, W, H, GX, GY, VIG, NOISE
     W, H = w, h
@@ -115,6 +180,8 @@ def frame(n):
     elif kind == -1:
         u = 1 - (1 - u) ** 1.5
     img = picture(shot, p + (q - p) * u)
+    if shot == "cut" and s > b(-1.01) and s < b(3):
+        img = (np.clip(slash(img.astype("f4") / 255, p + (q - p) * u), 0, 1) * 255).astype("u1")
     ago = lambda L: min((s - x for x in L if x <= s + 1e-3), default=9)
     hard, soft = ago(IMPACT), ago(SOFT)
     loud = s > b(-.02)
@@ -144,11 +211,11 @@ def frame(n):
     else:
         f = lum[..., None] + (f - lum[..., None]) * 1.16
         f = f + .10 * (f - .5) * (1 - np.abs(2 * f - 1))
-    if hard < 1.5 / FPS and loud and shot in (FILM, "cut"):           # one inverted ink frame on the hits
+    if hard < 1.5 / FPS and loud and shot == FILM:           # one inverted ink frame on the hits
         g = np.clip((lum - .30) * 3.2, 0, 1)[..., None]
         f = np.repeat(1 - g, 3, 2)
     elif loud:
-        f = f + .55 * math.exp(-hard * 16)
+        f = f + (.16 if shot == "cut" else .55) * math.exp(-hard * 16)            # the slash must stay visible
     small = cv2.resize(np.clip(f - .72, 0, 1), (W // 8, H // 8), interpolation=cv2.INTER_AREA)
     f = f + .9 * cv2.resize(cv2.GaussianBlur(small, (0, 0), 7 * W / 1080 + 1), (W, H))
     f = f * VIG
