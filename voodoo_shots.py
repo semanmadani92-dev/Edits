@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-LENGTH = {"side": 54, "front": 40, "cliff": 112, "eyes": 48, "orbit": 48, "hang": 150, "pull": 60, "yank": 72, "cut": 48}
+LENGTH = {"side": 54, "front": 40, "cliff": 112, "eyes": 48, "orbit": 48, "hang": 150, "pull": 60, "yank": 72, "cut": 48, "free": 132}
 PLACE = {"side": "gold", "front": "red", "cliff": "vista"}
 
 
@@ -264,6 +264,23 @@ def limp(t, jerk, lift):
     return P
 
 
+def stand(n):
+    """Free: head bowed, then upright with the sword straight up on the last hit (picture 94)."""
+    import hero
+    import numpy as np
+    t = n / 30
+    br = math.sin(t * 2.4)
+    up, arm = ease((n - 22) / 40), ease((n - 74) / 20)
+    P = hero.torso(np.array([0, 0, .905 + .006 * br]), 11 * (1 - up) - 3 * arm, 4 - 4 * up, (0, 34 * (1 - up) - 12 * arm))
+    hero.legs(P, {s: np.array([.22 * s, -1, 0]) for s in (-1, 1)}, {-1: np.array([-.20, -.12, .09]), 1: np.array([.21, .14, .09])}, (0, 0), 0)
+    low, high = np.array([-.42, -.20, .98]), np.array([-.25, -.10, 2.02])
+    g = {-1: low * (1 - arm) + high * arm + np.array([-.12, -.25, 0]) * math.sin(math.pi * arm), 1: np.array([.42, -.06, .92 + .01 * br])}
+    hero.arms(P, g, {-1: np.array([-.5 * (1 - arm), .5, -.8 + .5 * arm]), 1: np.array([.5, .5, -.6])}, {s: np.array([0, -1, -.4]) for s in (-1, 1)})
+    z = np.array([-.18, -.50, -.85]) * (1 - arm) + np.array([.03, -.04, 1.0]) * arm + np.array([-.7, -.4, 0]) * math.sin(math.pi * arm)
+    P["sword"] = (np.array(g[-1]), hero.frame(z=hero.norm(z), y=np.array([1., 0, 0]) * (1 - arm) + np.array([0.02, -1., 0]) * arm))
+    return P
+
+
 def string_mat(bpy, z0):
     """Molten thread that fades into the black sky, so nobody sees who holds it."""
     m = bpy.data.materials.new("thread")
@@ -281,7 +298,7 @@ def string_mat(bpy, z0):
 
 
 def string_shot(bpy, sc, a, shot, todo):
-    """hang: limp in the mist; pull: strings jerk him on every beat; yank: hauled into the air; cut: he cuts himself free."""
+    """hang: limp in the mist; pull: strings jerk him on every beat; yank: hauled into the air; cut: he cuts himself free; free: he stands and raises his sword."""
     import numpy as np
     import gothic_castle as gc
     import hero
@@ -340,13 +357,16 @@ def string_shot(bpy, sc, a, shot, todo):
         if shot == "yank":
             k = ease(n / 71)
             return min(1, ease((b - .2) / .8) * (1 - .25 * pulse(2))), .35 + 1.0 * ease(b / 3), (V(1.5 - 1.9 * k, -3.3 - 1.2 * k, .55), V(0, 0, 2.1 + .9 * k), 56 + 6 * k, 6 - 8 * k)
+        if shot == "free":
+            k, a1 = ease(n / 131), ease((n - 70) / 30)
+            return .35 * a1, 0.0, (V(1.5 - 2.1 * k, -3.3 - .5 * a1, .55 + .1 * k), V(0, 0, 1.25 + .45 * a1), 50 + 6 * a1, 5 - 5 * k)
         f = max(0, n - CUT - 3) / 30
         k = ease(n / 47)
         return 1 - .75 * ease((n - CUT - 6) / 10), max(.02, 1.35 - 4.9 * f * f), (V(-.9 + .7 * k, -3.6 + .5 * k, .8), V(0, 0, 2.5 - 1.3 * ease((n - CUT) / 16)), 54, -6 + 6 * k)
 
     def pose(n, key_it):
         j, lift, (cp, ct, fov, roll) = state(n)
-        P = limp(n / 30, j, lift)
+        P = stand(n) if shot == "free" else limp(n / 30, j, lift)
         if shot == "cut":                                       # one wide sweep over his head
             w = ease((n - CUT + 5) / 10)
             ang = math.radians(-75 + 150 * w)
@@ -366,7 +386,7 @@ def string_shot(bpy, sc, a, shot, todo):
         A, B = pose(n - 1, False)[1], pose(n + 1, False)[1]
         P, cape, j = pose(n, False)
         C.set(cape, (B - A) * 15)
-        flash = math.exp(-abs(n - CUT) / 2.2) if shot == "cut" else 0
+        flash = math.exp(-abs(n - CUT) / 2.2) if shot == "cut" else (.6 * math.exp(-max(0, n - 94) / 9) if n >= 92 else 0) if shot == "free" else 0
         glow.energy, rim.energy = 25 + 160 * j + 500 * flash, 700 * (.45 + .55 * j)
         power.default_value = (3.5 if shot == "hang" else 6) * (1 + 1.6 * j) * (1 + 2 * flash)
         rows, loose = [], []
@@ -375,7 +395,12 @@ def string_shot(bpy, sc, a, shot, todo):
             q = (i * 7 % 15) / 14 - .5
             top = np.array([p[0] * .6 + 1.3 * q, YS + .5 + .4 * math.sin(i * 2.1), z0 + 9.0])
             t = (n - CUT - (i * 4 % 15) * .22) / 30
-            if shot != "cut" or t <= 0:
+            if shot == "free":                                  # short ends on the armour, long ends swinging behind him
+                t, w = n / 30, math.sin(n / 30 * 1.6 + i * 1.7)
+                rows.append((p, p + np.array([.12 * w + .10, .10 + .05 * w, -.26 - .16 * (i % 3) / 2]), .03))
+                x = np.array([(i / 14 - .5) * 4.6, YS + 1.2 + 1.6 * (i * 5 % 7) / 6, 0])
+                loose.append((x + [.45 * w, .2 * math.cos(t * 1.3 + i), z0 + 1.7 + 1.5 * (i * 4 % 9) / 8], x + [0, 0, z0 + 9], .10 * w))
+            elif shot != "cut" or t <= 0:
                 rows.append((p, top, .10 * (1 - j) * (i % 3) / 2))
                 loose.append((top, top + [0, 0, .01], 0))
             else:                                               # the lower half drops, the upper half whips away
@@ -418,7 +443,7 @@ def main():
     if not todo:
         return
     t0 = time.time()
-    for n in (ride_shot if a.shot in PLACE else string_shot if a.shot in ('hang', 'pull', 'yank', 'cut') else fight_shot)(bpy, sc, a, a.shot, todo):
+    for n in (ride_shot if a.shot in PLACE else string_shot if a.shot in ('hang', 'pull', 'yank', 'cut', 'free') else fight_shot)(bpy, sc, a, a.shot, todo):
         tmp = out / f"part_{a.shot}_{n:04d}.png"
         sc.render.filepath = str(tmp)
         bpy.ops.render.render(write_still=True)

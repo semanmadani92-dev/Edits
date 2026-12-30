@@ -1,0 +1,225 @@
+"""Cut the shots to the beat of the user's own copy of the song (never committed).
+
+    python3 edits/voodoo_edit.py --work DIR --song song.wav --film castle_fight_ride.mp4 --ride ride_picture.mp4 --out edit.mp4 [--scale .5]
+DIR/new holds the rendered shots SHOT_NNNN.png; missing pictures are replaced by the nearest one there is.
+"""
+import argparse
+import glob
+import math
+import os
+import re
+import subprocess
+from functools import lru_cache
+from multiprocessing import Pool
+
+import cv2
+import numpy as np
+
+FPS, BEAT, DROP = 60, 60 / 154.0, 123.12
+A0, A1, B0, B1 = 11.90, 25.00, 25.00 + 245 * 60 / 154.0, 144.75     # song: verse, then 245 beats later the last chorus
+cv2.setNumThreads(1)
+b = lambda n: DROP + n * BEAT
+v = lambda n: 14.02 + n * BEAT
+FILM, RIDE = "film", "ride"
+R = lambda t: (t - 85.03) * 30                                      # film time -> picture of the ride
+F = lambda t: (t - 63.0) * 30                                       # film time -> picture of the fight
+
+# (song time, shot, first picture, last picture, speed curve 0 even / 1 rush at the end / -1 slam then slow)
+CUTS = [(A0, "hang", 0, 118, 0), (v(12), "pull", 0, 59, 0), (v(17), "eyes", 0, 26, 0), (v(20), "hang", 92, 149, 0), (v(24), "pull", 6, 59, 0),
+        (B0, "eyes", 22, 47, 0), (b(-4), "yank", 0, 34, 0), (b(-1), "cut", .3, 12, 0), (b(0), "cut", 12, 47, -1), (b(2), "orbit", 0, 47, 0)]
+HITS = [(5, 64.95), (6, 65.43), (8, 67.43), (10, 68.43), (12, 69.43), (14, 70.76), (18, 72.70), (20, 74.76), (22, 75.42), (24, 76.75), (26, 77.6)]
+CUTS += [(b(p), FILM, F(s), F(t), 1) for (p, s), (_, t) in zip(HITS, HITS[1:])]
+CUTS += [(b(19), "yank", 4, 20, 0), (b(19.5), FILM, F(74.35), F(74.76), 1), (b(26), "side", 0, 53, 0), (b(30), "front", 0, 39, 0)]
+CUTS += [(b(33 + 1.75 * i), RIDE, R(t - .55), R(t + .75), 0) for i, t in enumerate((97.34, 101.64, 105.94, 110.24))]
+CUTS += [(b(40 + .5 * i), k, p, q, 0) for i, (k, p, q) in enumerate([("yank", 6, 14), (FILM, F(68.35), F(68.6)), ("eyes", 34, 42), (FILM, F(70.7), F(70.95)),
+                                                                  ("cut", 9, 18), ("orbit", 20, 30), ("front", 24, 34), (FILM, F(76.7), F(76.95))])]
+CUTS += [(b(44), "free", 0, 131, 0)]
+CUTS.sort()
+IMPACT = [b(n) for n in (0, 2, 6, 8, 10, 12, 14, 20, 22, 24, 26, 30, 40, 44, 47, 48, 50, 51, 52)]
+SOFT = [v(n) for n in (4, 8, 12, 13, 14, 15, 16, 17, 20, 24)] + [B0, b(-6), b(-4), b(-3), b(-2)] + [b(n) for n in range(1, 44)]
+LEN = (A1 - A0) + (B1 - B0)
+N = int(LEN * FPS)
+song_t = lambda e: A0 + e if e < A1 - A0 else B0 + e - (A1 - A0)
+edit_t = lambda s: s - A0 if s < 60 else s - B0 + A1 - A0
+
+
+def index(work):
+    out = {}
+    for p in glob.glob(f"{work}/new/*.png"):
+        m = re.match(r"([a-z]+)_(\d+)\.png$", os.path.basename(p))
+        if m:
+            out.setdefault(m[1], {})[int(m[2])] = p
+    for d in ("t10", "t9", "t4", "t1", "draft"):                           # rough stand-ins, only for shots with no good picture close by
+        for p in sorted(glob.glob(f"{work}/{d}/*.png")):
+            m = re.match(r"([a-z]+)_(\d+)\.png$", os.path.basename(p))
+            if m and not any(abs(k - int(m[2])) < 3 for k in out.get(m[1], {})):
+                out.setdefault(m[1], {})[int(m[2])] = p
+    for d in (FILM, RIDE):
+        out[d] = {int(p[-8:-4]) - 1: p for p in glob.glob(f"{work}/cache/{d}/*.jpg")}
+    return out
+
+
+@lru_cache(12)
+def load(p):
+    return cv2.resize(cv2.imread(p), (W, H), interpolation=cv2.INTER_AREA)
+
+
+@lru_cache(8)
+def flow(p, q):
+    s = 432 / W
+    g = [cv2.cvtColor(cv2.resize(load(x), None, fx=s, fy=s, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY) for x in (p, q)]
+    d = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    return [cv2.resize(d.calc(g[i], g[1 - i], None), (W, H)) / s for i in (0, 1)]
+
+
+def picture(shot, x):
+    have = IDX[shot]
+    ks = KEYS[shot]
+    x = min(max(x, ks[0]), ks[-1])
+    i = max(0, np.searchsorted(ks, x, "right") - 1)
+    k0 = ks[i]
+    k1 = ks[min(i + 1, len(ks) - 1)]
+    t = 0 if k1 == k0 else (x - k0) / (k1 - k0)
+    if k1 - k0 > 1:                                                 # a gap: no guessing in between
+        return load(have[k0 if t < .5 else k1])
+    if t < .04 or t > .96:
+        return load(have[k0 if t < .5 else k1])
+    A, B = load(have[k0]), load(have[k1])
+    fab, fba = flow(have[k0], have[k1])
+    a = cv2.remap(A, GX - t * fab[..., 0], GY - t * fab[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    c = cv2.remap(B, GX - (1 - t) * fba[..., 0], GY - (1 - t) * fba[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return cv2.addWeighted(a, 1 - t, c, t, 0)
+
+
+def init(work, w, h):
+    global IDX, KEYS, W, H, GX, GY, VIG, NOISE
+    W, H = w, h
+    cv2.setNumThreads(1)
+    IDX = index(work)
+    KEYS = {k: sorted(x) for k, x in IDX.items()}
+    GX, GY = np.meshgrid(np.arange(W, dtype="f4"), np.arange(H, dtype="f4"))
+    VIG = (1 - .42 * np.clip(((GX / W - .5) ** 2 * 1.5 + (GY / H - .5) ** 2 * 1.7) * 1.6, 0, 1) ** 1.2)[..., None]
+    NOISE = np.random.default_rng(3).normal(0, 1, (H + 64, W + 64, 1)).astype("f4")
+
+
+def frame(n):
+    s = song_t(n / FPS)
+    i = max(j for j, c in enumerate(CUTS) if c[0] <= s + 1e-4)
+    t0, shot, p, q, kind = CUTS[i]
+    t1 = CUTS[i + 1][0] if i + 1 < len(CUTS) else B1
+    if t0 < 60 < t1:
+        t1 = A1
+    u = min(1, max(0, (s - t0) / (t1 - t0)))
+    if kind == 1:
+        u = .22 * u + .78 * u ** 2.4
+    elif kind == -1:
+        u = 1 - (1 - u) ** 1.5
+    img = picture(shot, p + (q - p) * u)
+    ago = lambda L: min((s - x for x in L if x <= s + 1e-3), default=9)
+    hard, soft = ago(IMPACT), ago(SOFT)
+    loud = s > b(-.02)
+    k = math.exp(-hard * 9) if loud else 0
+    ks = math.exp(-soft * 10)
+    push = 1.03 + .16 * k + (.035 if loud else .022) * ks + .05 * u * (not loud)
+    rng = np.random.default_rng(n)
+    amp = W * (.016 * k + .002 * ks * loud)
+    dx, dy, ro = rng.normal(0, 1, 3) * [amp, amp, 1.1 * k]
+    into, left = s - t0, t1 - s
+    whip = 0.0
+    if shot == RIDE:                                                # whip pans between the places
+        whip = max(0, 1 - into / .09) - max(0, 1 - left / .09)
+    M = cv2.getRotationMatrix2D((W / 2, H / 2), ro, push)
+    M[:, 2] += [dx + whip * W * .30, dy]
+    img = cv2.warpAffine(img, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    if abs(whip) > .02:
+        img = cv2.blur(img, (max(1, int(abs(whip) * W * .16)), 1))
+    split = int(round(W * (.014 * k + .003 * ks * loud)))
+    if split:
+        img = np.dstack([np.roll(img[..., 0], split, 1), img[..., 1], np.roll(img[..., 2], -split, 1)])
+    f = img.astype("f4") / 255
+    lum = f @ np.array([.114, .587, .299], "f4")
+    if not loud:                                                    # cold and quiet before the drop, fire stays warm
+        warm = np.clip((f[..., 2] - f[..., 0]) * 2.2, 0, 1)[..., None]
+        f = f * (.45 + .55 * warm) + lum[..., None] * (1 - (.45 + .55 * warm)) * np.array([1.12, 1.0, .92], "f4")
+    else:
+        f = lum[..., None] + (f - lum[..., None]) * 1.16
+        f = f + .10 * (f - .5) * (1 - np.abs(2 * f - 1))
+    if hard < 1.5 / FPS and loud and shot in (FILM, "cut"):           # one inverted ink frame on the hits
+        g = np.clip((lum - .30) * 3.2, 0, 1)[..., None]
+        f = np.repeat(1 - g, 3, 2)
+    elif loud:
+        f = f + .55 * math.exp(-hard * 16)
+    small = cv2.resize(np.clip(f - .72, 0, 1), (W // 8, H // 8), interpolation=cv2.INTER_AREA)
+    f = f + .9 * cv2.resize(cv2.GaussianBlur(small, (0, 0), 7 * W / 1080 + 1), (W, H))
+    f = f * VIG
+    a, c = rng.integers(0, 64, 2)
+    f = f + NOISE[a:a + H, c:c + W] * .013
+    e = n / FPS
+    f = f * min(1, e / .7) * min(1, max(0, (LEN - e) / .9)) 
+    if B0 - .001 < s < B0 + .05:
+        f = f * 0
+    return (np.clip(f, 0, 1) * 255 + .5).astype("u1").tobytes()
+
+
+def sound(a, work):
+    """The two pieces of the song on one grid, with a little real steel under it."""
+    sr = 48000
+    rd = lambda p, ss=0, t=999: np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-ss", str(ss), "-t", str(t), "-i", p, "-ac", "2", "-ar", str(sr), "-f", "f32le", "-"], capture_output=True, check=True).stdout, "f4").reshape(-1, 2).astype("f8")
+    x = .012
+    p, q = rd(a.song, A0, A1 - A0 + x), rd(a.song, B0, B1 - B0)
+    m = int(x * sr)
+    r = np.linspace(0, 1, m)[:, None]
+    n0 = len(p) - m
+    y = np.zeros((n0 + len(q), 2))
+    y[:len(p)] += np.vstack([p[:-m], p[-m:] * np.cos(r * math.pi / 2)])
+    q = q.copy()
+    q[:m] *= np.sin(r * math.pi / 2)
+    y[n0:] += q
+    hits = sorted(glob.glob(a.steel)) if a.steel else []
+    for i, n in enumerate((0, 2, 6, 8, 10, 12, 14, 20, 22, 24)):
+        if hits:
+            h = rd(hits[i % len(hits)], 0, 1.6)
+            on = int(np.argmax(np.abs(h).max(1) > .3 * np.abs(h).max()))
+            h = h[max(0, on - 200):] / np.abs(h).max() * .20
+            o = int(edit_t(b(n)) * sr)
+            y[o:o + len(h)] += h[:len(y) - o]
+    fi, fo = int(.25 * sr), int(.8 * sr)
+    y[:fi] *= np.linspace(0, 1, fi)[:, None]
+    y[-fo:] *= np.linspace(1, 0, fo)[:, None] ** 1.5
+    y = y[:int(LEN * sr)]
+    (y * .82).astype("f4").tofile(f"{work}/cache/mix.raw")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    for x in ("work", "song", "film", "ride", "out"):
+        ap.add_argument("--" + x, required=True)
+    ap.add_argument("--steel", default="")
+    ap.add_argument("--scale", type=float, default=1.0)
+    ap.add_argument("--stills", help="comma list of edit times: write pictures only")
+    a = ap.parse_args()
+    for d, src, extra in ((FILM, a.film, ["-ss", "63.0", "-t", "15"]), (RIDE, a.ride, ["-t", "28"])):
+        c = f"{a.work}/cache/{d}"
+        if not os.path.isdir(c):
+            os.makedirs(c + "_part", exist_ok=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", *extra, "-i", src, "-q:v", "2", c + "_part/%04d.jpg"], check=True)
+            os.rename(c + "_part", c)
+    w, h = (int(round(x * a.scale / 2)) * 2 for x in (1080, 1920))
+    with Pool(4, init, (a.work, w, h)) as pool:
+        if a.stills:
+            for t, f in zip(a.stills.split(","), pool.imap(frame, [int(float(t) * FPS) for t in a.stills.split(",")])):
+                cv2.imwrite(f"{a.out}_{float(t):05.2f}.png", np.frombuffer(f, "u1").reshape(h, w, 3))
+            return
+        sound(a, a.work)
+        P = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
+                              "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", f"{a.work}/cache/mix.raw", "-af", "alimiter=limit=.89:level=false",
+                              "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-maxrate", "45M", "-bufsize", "60M", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                              "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", a.out], stdin=subprocess.PIPE)
+        for f in pool.imap(frame, range(N), 8):
+            P.stdin.write(f)
+        P.stdin.close()
+        assert P.wait() == 0
+
+
+if __name__ == "__main__":
+    main()
