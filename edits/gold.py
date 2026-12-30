@@ -63,6 +63,7 @@ def main():
     for k, d in (("shot", "hang"), ("word", "PUPPET"), ("at", "0,1.0,2.55"), ("frames", "100"), ("font", None), ("out", None), ("part", "0/1"), ("size", "540x960")):
         ap.add_argument("--" + k, default=d)
     ap.add_argument("--height", type=float, default=.60)
+    ap.add_argument("--rise", action="store_true", help="the word is hauled up together with him")
     a = ap.parse_args()
     import bpy
     from mathutils import Vector
@@ -109,7 +110,8 @@ def main():
         t = n / 30
         for l in letters:                                       # each letter is a small swing on two threads
             sw, tw = .05 * math.sin(t * 2.1 + l["ph"]), math.radians(16) * math.sin(t * 1.3 + l["ph"] * 1.7)
-            p = at + np.array([l["x"] + sw, .05 * math.sin(t * 1.7 + l["ph"]), l["dz"]])
+            up = v.string_state(a.shot, n)[1] - v.string_state(a.shot, 0)[1] if a.rise else 0
+            p = at + np.array([0, 0, up]) + np.array([l["x"] + sw, .05 * math.sin(t * 1.7 + l["ph"]), l["dz"]])
             l["o"].location, l["o"].rotation_euler = p.tolist(), (math.radians(90), -sw * .9, tw)
             bpy.context.view_layer.update()
             for s, c in zip((-1, 1), l["t"]):
@@ -120,7 +122,7 @@ def main():
         p, to, fov, roll = v.string_state(a.shot, n)[2]
         v.aim(cam, p.tolist(), to.tolist(), roll)
         cam.data.angle_y = math.radians(fov)
-        sc.render.filepath = str(out / f"gold_{n:04d}.png")
+        sc.render.filepath = str(out / f"{a.shot}_{n:04d}.png")
         bpy.ops.render.render(write_still=True)
         print("GOLD", n, flush=True)
 
