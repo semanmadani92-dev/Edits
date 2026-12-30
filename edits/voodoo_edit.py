@@ -183,23 +183,28 @@ def slash(f, n):
 
 
 def through(f, n):
-    """Flying in through the slit of the helmet: the next scene waits in the dark behind it."""
-    m = (n - 47) / 26
-    m = .35 * m + .65 * m * m
-    a = min(1.0, max(0.0, (n - 55) / 10))
-    if a <= 0:
+    """Flying in through the slit of the helmet: the next scene waits in the dark behind it.
+    The opening was measured in the pictures (upper and lower edge, shares of the height); it is kept in the middle and flown through."""
+    N_ = [47, 60, 61, 62, 63, 64, 65, 66, 67]
+    top = np.interp(n, N_, [.500, .522, .510, .498, .481, .450, .397, .325, .180])
+    low = np.interp(n, N_, [.575, .596, .596, .591, .584, .572, .548, .505, .433])
+    if n <= 56:
         return f
-    d, up = .45 - .56 * m, .045 * max(0.0, 1 - 1.6 * m)
-    M = np.ones((H, W), "f4")
-    if d > .004:                                                    # the opening, 19 mm high, as this camera sees it
-        t = 2 * d * math.tan(math.radians(34 + 16 * m) / 2)
-        top, bottom = (.5 - (z - .0065) / t for z in (.0118, -.0068))
-        y, soft = GY / H, .006 + .03 * m
-        M = np.clip((y - top) / soft, 0, 1) * np.clip((bottom - y) / soft, 0, 1)
+    k = min(1.0, (n - 56) / 6)
+    z = float(np.exp(np.interp(n, [56, 63, 64, 65, 66, 67, 68], np.log([1, 1.0, 1.03, 1.12, 1.32, 1.85, 7.5]))))
+    c = (top + low) / 2
+    to = c + (.5 - c) * k * k * (3 - 2 * k)                          # where the middle of the slit is shown
+    f = cv2.warpAffine(f.astype("f4"), np.array([[z, 0, W / 2 * (1 - z)], [0, z, (to - c * z) * H]]), (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    half, soft = (low - top) / 2 * z, .004 + .012 * max(0.0, n - 63) / 5
+    y = np.abs(GY / H - to)
+    M = np.clip((half - y) / soft, 0, 1)
+    a = min(1.0, max(0.0, (n - 57) / 7))
     g = picture("yank", 0).astype("f4") / 255
-    z = .72 + .28 * min(1.0, (n - 47) / 21)
-    g = cv2.warpAffine(g, cv2.getRotationMatrix2D((W / 2, H / 2), 0, z), (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-    return 1 - (1 - np.clip(f, 0, 1)) * (1 - g * (M * a * a)[..., None])
+    q = .72 + .28 * min(1.0, (n - 56) / 12)
+    g = cv2.warpAffine(g, cv2.getRotationMatrix2D((W / 2, H / 2), 0, q), (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    clear = max(0.0, (n - 66) / 2)                                    # past the edge only the next scene is left
+    f = f * (1 - (M * clear)[..., None])
+    return 1 - (1 - np.clip(f, 0, 1)) * (1 - g * (M * a)[..., None])
 
 
 def ghost(f, n, work):
@@ -276,7 +281,7 @@ def frame(n):
         u = .22 * u + .78 * u ** 2.4
     elif kind == -1:
         u = 1 - (1 - u) ** 1.5
-    img = picture(shot, p + (q - p) * u)
+    img = picture(shot, min(67, p + (q - p) * u) if shot == "eyes" else p + (q - p) * u)
     if shot == "cut" and s > b(-1.01) and s < b(3):
         img = (np.clip(slash(img.astype("f4") / 255, p + (q - p) * u), 0, 1) * 255).astype("u1")
     if shot == "eyes" and p >= 47:
