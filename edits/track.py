@@ -18,7 +18,7 @@ def main():
     import bpy
     import render_ride
     import voodoo_shots as v
-    a = SimpleNamespace(shot=shot, out=str(out), size="270x480", samples=6, noise=.2, quality="draft", device="cpu", threads=2, need_gpu=False)
+    a = SimpleNamespace(shot=shot, out=str(out), size="540x960" if shot == "free" else "270x480", samples=6, noise=.2, quality="draft", device="cpu", threads=2, need_gpu=False)
     sc = render_ride.setup(bpy, a)
     N = v.LENGTH[shot]
     gen = (v.ride_shot if shot in v.PLACE else v.fight_shot if shot in ("eyes", "orbit") else v.string_shot)(bpy, sc, a, shot, list(range(N)))

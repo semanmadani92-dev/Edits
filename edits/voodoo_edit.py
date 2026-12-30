@@ -156,9 +156,55 @@ def slash(f, n):
     return f
 
 
+def ghost(f, n, work):
+    """The dark knight's face in the sky behind our knight: thin as smoke, red eyes that flare on the last hit (picture 94)."""
+    k = min(1.0, max(0.0, (n - 50) / 34))
+    k = k * k * (3 - 2 * k)
+    if k <= 0:
+        return f
+    def layer(d, ch):
+        lo, t = int(n), n - int(n)
+        out = 0
+        for q, w in ((lo, 1 - t), (min(131, lo + 1), t)):
+            p = f"{work}/{d}_{q:04d}.png"
+            if w > 0 and os.path.exists(p):
+                im = cv2.imread(p, cv2.IMREAD_UNCHANGED).astype("f4") / 255
+                out = out + (im[..., 3] if ch == 1 else im[..., :3]) * w
+        return out
+    g, m = layer("ghost/ghost", 3), layer("track/free", 1)
+    if isinstance(g, int) or isinstance(m, int):
+        return f
+    h, w = g.shape[:2]
+    x, y = np.meshgrid(np.arange(w, dtype="f4"), np.arange(h, dtype="f4"))
+    t = n / 30
+    s = w / 540
+    dx = (np.sin(y / (31 * s) + t * 2.1) * 2.6 + np.sin(y / (13 * s) - t * 3.3 + x / (60 * s)) * 1.3) * s       # it wavers like heat
+    g = cv2.remap(g, x + dx, y + dx * .4, cv2.INTER_LINEAR)
+    eyes = np.clip(g[..., 2] - 1.6 * g[..., 1] - .22, 0, 1) * (cv2.GaussianBlur(g[..., 2], (0, 0), 5 * s) > .25)
+    fog = np.random.default_rng(9).normal(0, 1, (24, 14)).astype("f4")
+    fog = cv2.resize(np.roll(fog, 0, 0), (w, h + int(160 * s)), interpolation=cv2.INTER_CUBIC)
+    o = int((t * 26 * s) % (160 * s))
+    fog = np.clip(.78 + .30 * fog[o:o + h], .25, 1.15)
+    lum = g @ np.array([.114, .587, .299], "f4")
+    body = lum[..., None] * np.array([1.0, .74, .70], "f4") * .55 + g * .45                                       # pale and cold, a little of its own colour
+    soft = cv2.GaussianBlur(body, (0, 0), 5 * s)
+    flare = 1 + 1.6 * math.exp(-max(0, n - 94) / 14) * (n >= 93)
+    red = np.zeros((h, w), "f4")
+    e = cv2.GaussianBlur(np.maximum(eyes, 0), (0, 0), 1.2 * s)
+    for sig, a in ((2, .9), (9, 1.6), (34, 3.2)):
+        red += cv2.GaussianBlur(e, (0, 0), sig * s) * a
+    L = (body * .62 + soft * .38) * fog[..., None] * .80 * k
+    L = L * (1 - np.clip(eyes * 1.5, 0, 1))[..., None]
+    re = min(1.0, max(0.0, (n - 62) / 20))
+    L = L + (red * flare * re)[..., None] * np.array([.045, .035, 1.0], "f4") + (np.clip(eyes * 2, 0, 1) * re)[..., None] * np.array([.10, .10, .75], "f4")
+    L = L * (1 - np.clip(m * 1.05, 0, 1))[..., None]
+    L = cv2.resize(L, (W, H), interpolation=cv2.INTER_CUBIC)
+    return 1 - (1 - np.clip(f, 0, 1)) * (1 - np.clip(L, 0, 1))
+
+
 def init(work, w, h):
-    global IDX, KEYS, W, H, GX, GY, VIG, NOISE
-    W, H = w, h
+    global WORK, IDX, KEYS, W, H, GX, GY, VIG, NOISE
+    W, H, WORK = w, h, work
     cv2.setNumThreads(1)
     IDX = index(work)
     KEYS = {k: sorted(x) for k, x in IDX.items()}
@@ -182,6 +228,8 @@ def frame(n):
     img = picture(shot, p + (q - p) * u)
     if shot == "cut" and s > b(-1.01) and s < b(3):
         img = (np.clip(slash(img.astype("f4") / 255, p + (q - p) * u), 0, 1) * 255).astype("u1")
+    if shot == "free":
+        img = (ghost(img.astype("f4") / 255, p + (q - p) * u, WORK) * 255).astype("u1")
     ago = lambda L: min((s - x for x in L if x <= s + 1e-3), default=9)
     hard, soft = ago(IMPACT), ago(SOFT)
     loud = s > b(-.02)
