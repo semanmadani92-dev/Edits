@@ -299,7 +299,7 @@ def frame(n):
         x = p + (q - p) * u
         g = img.astype("f4") / 255
         if shot == "hang" and s < v(12):                            # PUPPET drops into view on its threads
-            g = WORDS.gold(g, "words/puppet/hang", max(60, x), 119, min(1, max(0, (x - 62) / 7)))
+            g = WORDS.gold(g, "words/puppet/hang", max(60, x), 119, min(1, max(0, (x - 74) / 6)))
         elif shot == "palm":
             g = WORDS.toy(g, x)
         elif shot == "yank" and b(-4) <= s < b(-1):

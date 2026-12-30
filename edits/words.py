@@ -82,7 +82,8 @@ class Words:
         if g is None or a <= 0:
             return img
         k = g[..., 3] * a * (1 if mask is None else 1 - mask)
-        return img * (1 - k[..., None]) + g[..., :3] * k[..., None]
+        g[..., :3] *= np.array([.50, .92, 1.12], "f4")               # the grade of the night scenes takes colour away: give the gold more
+        return img * (1 - k[..., None]) + g[..., :3].clip(0, 1) * k[..., None]
 
     def toy(s, img, n):
         """Burnt into the cuff of the giant gauntlet, letter by letter."""
