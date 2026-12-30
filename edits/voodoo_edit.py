@@ -26,7 +26,7 @@ F = lambda t: (t - 63.0) * 30                                       # film time 
 
 # (song time, shot, first picture, last picture, speed curve 0 even / 1 rush at the end / -1 slam then slow)
 CUTS = [(A0, "hang", 0, 118, 0), (v(12), "pull", 0, 59, 0), (v(17), "eyes", 0, 26, 0), (v(19), "palm", 0, 61, 0), (v(24), "pull", 6, 59, 0),
-        (B0, "eyes", 22, 47, 0), (b(-4), "yank", 0, 34, 0), (b(-1), "cut", .3, 12, 0), (b(0), "cut", 12, 20, 0), (b(1), "cut", 20, 47, -1), (b(2), "orbit", 0, 47, 0)]
+        (B0, "eyes", 22, 47, 0), (b(-5), "eyes", 47, 68, 0), (b(-4), "yank", 0, 34, 0), (b(-1), "cut", .3, 12, 0), (b(0), "cut", 12, 20, 0), (b(1), "cut", 20, 47, -1), (b(2), "orbit", 0, 47, 0)]
 HITS = [(5, 64.95), (6, 65.43), (8, 67.43), (10, 68.43), (12, 69.43), (14, 70.76), (18, 72.70), (20, 74.76), (22, 75.42), (24, 76.75), (26, 77.6)]
 CUTS += [(b(p), FILM, F(s), F(t), 1) for (p, s), (_, t) in zip(HITS, HITS[1:])]
 CUTS += [(b(19), "yank", 4, 20, 0), (b(19.5), FILM, F(74.35), F(74.76), 1), (b(26), "side", 0, 53, 0), (b(30), "front", 0, 39, 0)]
@@ -182,6 +182,26 @@ def slash(f, n):
     return f
 
 
+def through(f, n):
+    """Flying in through the slit of the helmet: the next scene waits in the dark behind it."""
+    m = (n - 47) / 26
+    m = .35 * m + .65 * m * m
+    a = min(1.0, max(0.0, (n - 55) / 10))
+    if a <= 0:
+        return f
+    d, up = .45 - .56 * m, .045 * max(0.0, 1 - 1.6 * m)
+    M = np.ones((H, W), "f4")
+    if d > .004:                                                    # the opening, 19 mm high, as this camera sees it
+        t = 2 * d * math.tan(math.radians(34 + 16 * m) / 2)
+        top, bottom = (.5 - (z - .0065) / t for z in (.0118, -.0068))
+        y, soft = GY / H, .006 + .03 * m
+        M = np.clip((y - top) / soft, 0, 1) * np.clip((bottom - y) / soft, 0, 1)
+    g = picture("yank", 0).astype("f4") / 255
+    z = .72 + .28 * min(1.0, (n - 47) / 21)
+    g = cv2.warpAffine(g, cv2.getRotationMatrix2D((W / 2, H / 2), 0, z), (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return 1 - (1 - np.clip(f, 0, 1)) * (1 - g * (M * a * a)[..., None])
+
+
 def ghost(f, n, work):
     """The dark knight's face in the sky behind our knight: thin as smoke, red eyes that flare on the last hit (picture 94)."""
     k = min(1.0, max(0.0, (n - 44) / 26))
@@ -259,6 +279,8 @@ def frame(n):
     img = picture(shot, p + (q - p) * u)
     if shot == "cut" and s > b(-1.01) and s < b(3):
         img = (np.clip(slash(img.astype("f4") / 255, p + (q - p) * u), 0, 1) * 255).astype("u1")
+    if shot == "eyes" and p >= 47:
+        img = (np.clip(through(img.astype("f4") / 255, p + (q - p) * u), 0, 1) * 255).astype("u1")
     if shot == "free":
         img = (ghost(img.astype("f4") / 255, p + (q - p) * u, WORK) * 255).astype("u1")
     ago = lambda L: min((s - x for x in L if x <= s + 1e-3), default=9)
@@ -329,6 +351,11 @@ def sound(a, work):
             h = h[max(0, on - 200):] / np.abs(h).max() * .20
             o = int(edit_t(b(n)) * sr)
             y[o:o + len(h)] += h[:len(y) - o]
+    if hits:                                                        # air rushing past on the way into the helmet
+        h = rd(os.path.join(os.path.dirname(hits[0]), "swish2.flac"), 0, 1.2)
+        pk = int(np.abs(h).max(1).argmax())
+        o = max(0, int(edit_t(b(-4.15)) * sr) - pk)
+        y[o:o + len(h)] += h / np.abs(h).max() * .16
     fi, fo = int(.25 * sr), int(.8 * sr)
     y[:fi] *= np.linspace(0, 1, fi)[:, None]
     y[-fo:] *= np.linspace(1, 0, fo)[:, None] ** 1.5

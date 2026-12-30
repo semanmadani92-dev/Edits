@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-LENGTH = {"side": 54, "front": 40, "cliff": 112, "eyes": 48, "orbit": 48, "hang": 150, "pull": 60, "yank": 72, "cut": 48, "free": 132, "palm": 62}
+LENGTH = {"side": 54, "front": 40, "cliff": 112, "eyes": 74, "orbit": 48, "hang": 150, "pull": 60, "yank": 72, "cut": 48, "free": 132, "palm": 62}
 PLACE = {"side": "gold", "front": "red", "cliff": "vista"}
 
 
@@ -178,11 +178,21 @@ def fight_shot(bpy, sc, a, shot, todo):
             d = W("cam", i)[0] - e
             d = hero.norm(d * [1, 1, 0])
             s = np.array([-d[1], d[0], 0])
-            k = (n / 47) ** 1.6
+            k = (min(n, 47) / 47) ** 1.6
             dist = 1.25 - .80 * k
             p = e + d * dist + s * (.34 - .30 * k) + np.array([0, 0, -.14 + .185 * k])
-            aim(cam, p.tolist(), (e + [0, 0, .02 * (1 - k)]).tolist(), 6 - 6 * k)
-            cam.data.angle_y, cam.data.dof.focus_distance, cam.data.dof.aperture_fstop = math.radians(34), dist + .02, 3.2
+            to = e + [0, 0, .02 * (1 - k)]
+            if n > 47:                                         # and on, through the slit, into the dark between his eyes
+                m = (n - 47) / 26
+                m = .35 * m + .65 * m * m
+                dist = .45 - .56 * m
+                fade = max(0.0, 1 - 1.6 * m)
+                mid = e + Rh @ np.array([0, 0, .0065])
+                p = mid + d * dist + s * .04 * fade + np.array([0, 0, .045]) * fade
+                to = mid - d * .6 * min(1, 3 * m)
+                cam.data.clip_start = .004
+            aim(cam, p.tolist(), to.tolist(), 6 - 6 * k)
+            cam.data.angle_y, cam.data.dof.focus_distance, cam.data.dof.aperture_fstop = math.radians(34 + (16 * m if n > 47 else 0)), max(.05, dist + .02), 3.2 if n <= 47 else 5.6
             bpy.data.materials["ember_eyes"].node_tree.nodes["ember"].inputs["Strength"].default_value = 1.5 + 190 * ease((n - 24) / 9)
         else:
             f = F0 + 250.2 + n * .055
