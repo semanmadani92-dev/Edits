@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
+    ap.add_argument("--shot", default="free")
     ap.add_argument("--part", default="0/1")
     ap.add_argument("--frames", default="40-131")
     a = ap.parse_args()
@@ -37,10 +38,10 @@ def main():
     cam.data.dof.use_dof = False
     i, k = (int(q) for q in a.part.split("/"))
     for n in render_ride.parse(a.frames)[i::k]:
-        P = v.string_pose("free", n)
+        P = v.string_pose(a.shot, n)
         hero.put(K, P)
-        C.set(v.string_cape(C, "free", n, P))
-        p, to, fov, roll = v.string_state("free", n)[2]
+        C.set(v.string_cape(C, a.shot, n, P))
+        p, to, fov, roll = v.string_state(a.shot, n)[2]
         v.aim(cam, p.tolist(), to.tolist(), roll)
         cam.data.angle_y = math.radians(fov)
         sc.render.filepath = str(out / f"mask_{n:04d}.png")
