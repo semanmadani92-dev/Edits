@@ -258,11 +258,18 @@ def ghost(f, n, work):
     return 1 - (1 - np.clip(f, 0, 1)) * (1 - np.clip(L, 0, 1))
 
 
-def init(work, w, h):
-    global WORK, IDX, KEYS, W, H, GX, GY, VIG, NOISE
+def init(work, w, h, fonts=None):
+    global WORDS, MANE, WORK, IDX, KEYS, W, H, GX, GY, VIG, NOISE
     W, H, WORK = w, h, work
     cv2.setNumThreads(1)
     IDX = index(work)
+    WORDS = None
+    if fonts:
+        import sys
+        sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")]
+        import voodoo_shots as vs
+        import words
+        WORDS, MANE = words.Words(work, fonts, w, h, lambda shot, n: vs.string_state(shot, n)[2]), words.find_mane(work)
     KEYS = {k: sorted(x) for k, x in IDX.items()}
     GX, GY = np.meshgrid(np.arange(W, dtype="f4"), np.arange(H, dtype="f4"))
     VIG = (1 - .42 * np.clip(((GX / W - .5) ** 2 * 1.5 + (GY / H - .5) ** 2 * 1.7) * 1.6, 0, 1) ** 1.2)[..., None]
@@ -288,6 +295,22 @@ def frame(n):
         img = (np.clip(through(img.astype("f4") / 255, p + (q - p) * u), 0, 1) * 255).astype("u1")
     if shot == "free":
         img = (ghost(img.astype("f4") / 255, p + (q - p) * u, WORK) * 255).astype("u1")
+    if WORDS:
+        x = p + (q - p) * u
+        g = img.astype("f4") / 255
+        if shot == "hang" and s < v(12):                            # PUPPET drops into view on its threads
+            g = WORDS.gold(g, "words/puppet/hang", max(60, x), 119, min(1, max(0, (x - 62) / 7)))
+        elif shot == "palm":
+            g = WORDS.toy(g, x)
+        elif shot == "yank" and b(-4) <= s < b(-1):
+            g = WORDS.gold(g, "words/up/yank", x, 35, min(1, max(0, (s - b(-3.8)) / .12)), WORDS.front(g, "mask_yank/mask", x, 35, .30))
+        elif shot == "cut" and b(-1) <= s < b(2):
+            g = WORDS.free(g, x, s - b(0))
+        elif shot == "side":
+            g = WORDS.run(g, x, MANE)
+        elif shot == "free":
+            g = WORDS.watching(g, x)
+        img = (np.clip(g, 0, 1) * 255).astype("u1")
     ago = lambda L: min((s - x for x in L if x <= s + 1e-3), default=9)
     hard, soft = ago(IMPACT), ago(SOFT)
     loud = s > b(-.02)
@@ -372,6 +395,7 @@ def main():
     ap = argparse.ArgumentParser()
     for x in ("work", "song", "film", "ride", "out"):
         ap.add_argument("--" + x, required=True)
+    ap.add_argument("--words", help="folder with the fonts: add the words")
     ap.add_argument("--steel", default="")
     ap.add_argument("--scale", type=float, default=1.0)
     ap.add_argument("--stills", help="comma list of edit times: write pictures only")
@@ -383,7 +407,7 @@ def main():
             subprocess.run(["ffmpeg", "-v", "error", "-y", *extra, "-i", src, "-q:v", "2", c + "_part/%04d.jpg"], check=True)
             os.rename(c + "_part", c)
     w, h = (int(round(x * a.scale / 2)) * 2 for x in (1080, 1920))
-    with Pool(4, init, (a.work, w, h)) as pool:
+    with Pool(4, init, (a.work, w, h, a.words)) as pool:
         if a.stills:
             for t, f in zip(a.stills.split(","), pool.imap(frame, [int(float(t) * FPS) for t in a.stills.split(",")])):
                 cv2.imwrite(f"{a.out}_{float(t):05.2f}.png", np.frombuffer(f, "u1").reshape(h, w, 3))
