@@ -92,6 +92,26 @@ def picture(shot, x):
     return cv2.addWeighted(a, 1 - t, c, t, 0)
 
 
+def project(shot, n, pts):
+    """Where points of the scene (around his spot on the ground) are in the picture, in shares of width and height."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import voodoo_shots as vs
+    p, to, fov, roll = vs.string_state(shot, n)[2]
+    f = (to - p) / np.linalg.norm(to - p)
+    x = np.cross(f, [0, 0, 1.0])
+    x /= np.linalg.norm(x)
+    y = np.cross(x, f)
+    a = math.radians(roll)
+    x, y = x * math.cos(a) + y * math.sin(a), y * math.cos(a) - x * math.sin(a)
+    out = []
+    for q in pts:
+        d = np.asarray(q, float) - p
+        s = .5 / math.tan(math.radians(fov) / 2) / (d @ f)
+        out.append((.5 + (d @ x) * s * 16 / 9, .5 - (d @ y) * s))
+    return out
+
+
 def blade(n):
     """Hilt and tip of the sword in the picture of the shot "cut" at time n, in shares of width and height."""
     import sys
@@ -158,7 +178,7 @@ def slash(f, n):
 
 def ghost(f, n, work):
     """The dark knight's face in the sky behind our knight: thin as smoke, red eyes that flare on the last hit (picture 94)."""
-    k = min(1.0, max(0.0, (n - 50) / 34))
+    k = min(1.0, max(0.0, (n - 44) / 26))
     k = k * k * (3 - 2 * k)
     if k <= 0:
         return f
@@ -169,9 +189,9 @@ def ghost(f, n, work):
             p = f"{work}/{d}_{q:04d}.png"
             if w > 0 and os.path.exists(p):
                 im = cv2.imread(p, cv2.IMREAD_UNCHANGED).astype("f4") / 255
-                out = out + (im[..., 3] if ch == 1 else im[..., :3]) * w
+                out = out + (im[..., 2] if ch == 1 else im[..., :3]) * w
         return out
-    g, m = layer("ghost/ghost", 3), layer("track/free", 1)
+    g, m = layer("ghost/ghost", 3), layer("mask/mask", 1)
     if isinstance(g, int) or isinstance(m, int):
         return f
     h, w = g.shape[:2]
@@ -180,7 +200,11 @@ def ghost(f, n, work):
     s = w / 540
     dx = (np.sin(y / (31 * s) + t * 2.1) * 2.6 + np.sin(y / (13 * s) - t * 3.3 + x / (60 * s)) * 1.3) * s       # it wavers like heat
     g = cv2.remap(g, x + dx, y + dx * .4, cv2.INTER_LINEAR)
-    eyes = np.clip(g[..., 2] - 1.6 * g[..., 1] - .22, 0, 1) * (cv2.GaussianBlur(g[..., 2], (0, 0), 5 * s) > .25)
+    ca, sa = math.cos(math.radians(31)), math.sin(math.radians(31))                                              # as in ghost.py
+    eyes = np.zeros((h, w), "f4")
+    for ex, ey in project("free", n, [(12.5 * sx * .034, 4.8 + 12.5 * (-.116 * ca - .1185 * sa), 3.35 + 12.5 * (-.116 * sa + .1185 * ca)) for sx in (-1, 1)]):
+        near = ((x - ex * w) / (34 * s)) ** 2 + ((y - ey * h) / (17 * s)) ** 2 < 1
+        eyes = np.maximum(eyes, near * np.clip((g[..., 2] - .55) * 3, 0, 1))
     fog = np.random.default_rng(9).normal(0, 1, (24, 14)).astype("f4")
     fog = cv2.resize(np.roll(fog, 0, 0), (w, h + int(160 * s)), interpolation=cv2.INTER_CUBIC)
     o = int((t * 26 * s) % (160 * s))
@@ -193,10 +217,10 @@ def ghost(f, n, work):
     e = cv2.GaussianBlur(np.maximum(eyes, 0), (0, 0), 1.2 * s)
     for sig, a in ((2, .9), (9, 1.6), (34, 3.2)):
         red += cv2.GaussianBlur(e, (0, 0), sig * s) * a
-    L = (body * .62 + soft * .38) * fog[..., None] * .80 * k
+    L = (body * .62 + soft * .38) * fog[..., None] * 1.25 * k
     L = L * (1 - np.clip(eyes * 1.5, 0, 1))[..., None]
-    re = min(1.0, max(0.0, (n - 62) / 20))
-    L = L + (red * flare * re)[..., None] * np.array([.045, .035, 1.0], "f4") + (np.clip(eyes * 2, 0, 1) * re)[..., None] * np.array([.10, .10, .75], "f4")
+    re = min(1.0, max(0.0, (n - 56) / 16))
+    L = L + (red * flare * re)[..., None] * np.array([.020, .016, .62], "f4") + (np.clip(eyes * 2, 0, 1) * re)[..., None] * np.array([.05, .07, 1.0], "f4")
     L = L * (1 - np.clip(m * 1.05, 0, 1))[..., None]
     L = cv2.resize(L, (W, H), interpolation=cv2.INTER_CUBIC)
     return 1 - (1 - np.clip(f, 0, 1)) * (1 - np.clip(L, 0, 1))
