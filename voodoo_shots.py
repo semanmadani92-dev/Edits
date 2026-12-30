@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-LENGTH = {"side": 54, "front": 40, "cliff": 112, "eyes": 48, "orbit": 48}
+LENGTH = {"side": 54, "front": 40, "cliff": 112, "eyes": 48, "orbit": 48, "doll": 150, "strings": 60, "spell": 72}
 PLACE = {"side": "gold", "front": "red", "cliff": "vista"}
 
 
@@ -237,6 +237,152 @@ def south(bpy, pl):
         bpy.context.scene.collection.objects.link(q)
 
 
+# ------------------------------------------------------------------ the puppeteer behind him, in the drowned colonnade at night
+YS = 26.0                                                      # where he hangs
+
+
+def limp(t, jerk, lift):
+    """Our knight as a puppet: hanging from wrists, elbows, knees and head. jerk 0..1 = a pull on the strings, lift = off the ground."""
+    import hero
+    s1, s2 = math.sin(t * 1.7), math.sin(t * 2.3 + 1)
+    pel = __import__("numpy").array([.03 * s1, 0, .80 + lift])
+    P = hero.torso(pel, 16 - 26 * jerk + 2 * s2, 5 * s1 * (1 - jerk), (6 * s2, 44 - 62 * jerk))
+    c, Rc = P["chest"]
+    import numpy as np
+    knee = {s: np.array([.25 * s, -1, 0]) for s in (-1, 1)}
+    drop = min(1, lift * 3)
+    ank = {s: np.array([.13 * s + .02 * s1, (.16 if s < 0 else .02) + .10 * drop + .05 * s2 * s - .34 * jerk * (s < 0), .09 + lift * .92 + (.02 + .30 * jerk) * (s < 0)]) for s in (-1, 1)}
+    hero.legs(P, knee, ank, (-12, 16), 24 * drop + 20 * jerk * 0)
+    g = {}
+    for s in (-1, 1):
+        rest = np.array([.50 * s, -.20 + .03 * s2 * s, 1.30 + .05 * s1 * s + lift])
+        up = np.array([.40 * s, -.34, 1.86 + lift]) if s < 0 else np.array([.60, -.26, 1.50 + lift])
+        g[s] = rest * (1 - jerk) + up * jerk
+    hang = {s: np.array([.10 * s, -.55 + .3 * jerk, -.80 + 1.5 * jerk * (s < 0)]) for s in (-1, 1)}
+    hero.arms(P, g, hang, {s: np.array([0, -1, -.4]) for s in (-1, 1)})
+    P["sword"] = (np.array(g[-1]), hero.frame(z=hero.norm(np.array([-.12, -.42, -.90]) * (1 - jerk) + np.array([-.10, -.45, .95]) * jerk), y=np.array([1., 0, 0])))
+    return P
+
+
+def doll_shot(bpy, sc, a, shot, todo):
+    import numpy as np
+    import gothic_castle as gc
+    import hero
+    import places
+    import puppeteer as pu
+    places.LOOK["swamp"].update(sky=.075, tint=(.50, .62, 1.25), haze=(.030, .036, .070), mist=(4, 62), keep=.90, sun=-150)
+    land = places.build(bpy, sc, "swamp", a.quality, (0, LENGTH[shot]))
+    land["beams"].inputs["Clamp"].default_value, land["beams"].inputs["Maximum"].default_value = True, 1.0
+    z0 = land["z"](0, YS)
+    for o in list(sc.objects):                                  # an open stage for the two
+        if o.name.startswith(("dead_", "roots")) and abs(o.location.x) < 7.5 and YS - 13 < o.location.y < YS + 15:
+            o.hide_render = True
+    K = hero.make(bpy)
+    root = bpy.data.objects.new("puppet", None)
+    sc.collection.objects.link(root)
+    root.location = (0, YS, z0)
+    for o in K.values():
+        o.parent = root
+    C = hero.Cape(bpy, root)
+    G = 4.6
+    D = pu.make(bpy, G)
+    D["root"].location = (0, YS + 3.6, z0 - 1.9)
+    S = pu.Strings(bpy, D["string_mat"], 19, .0030)
+    cam = camera(bpy, sc)
+
+    def lamp(name, kind, e, col, loc, to, size=1.0):
+        from mathutils import Vector
+        l = bpy.data.lights.new(name, kind)
+        l.energy, l.color = e, col
+        if kind == "AREA":
+            l.size = size
+        else:
+            l.shadow_soft_size = size
+        o = bpy.data.objects.new(name, l)
+        o.location = loc
+        o.rotation_euler = (Vector(to) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+        sc.collection.objects.link(o)
+        return l
+    he = (0, YS, z0 + 1.2)
+    fa = (0, YS + 3.4, z0 + 5.4)
+    key = lamp("moon", "AREA", 420, (.62, .74, 1), (-5.5, YS - 4.5, z0 + 7.0), he, 2.2)
+    rim = lamp("rim", "AREA", 900, (1, .12, .20), (4.5, YS + 6.5, z0 + 5.0), he, 1.8)
+    rim2 = lamp("rim2", "AREA", 700, (.35, .30, 1), (-5.0, YS + 7.5, z0 + 6.5), fa, 2.5)
+    face = lamp("face", "AREA", 0, (.72, .78, 1), (-1.6, YS - 1.5, z0 + 7.2), fa, 1.6)
+    glow = lamp("glow", "POINT", 0, (1, .10, .16), (0, YS + 1.4, z0 + 3.1), he, .5)
+    FPSB = 30 * 60 / 154.0                                       # pictures per beat
+
+    def state(n):
+        """(jerk, lift, her awakening 0..1, hands' pull per arm, camera)"""
+        b = n / FPSB
+        pulse = lambda q: math.exp(-(b - q) * 3.2) * ease((b - q) * 5 + .5) if b > q - .1 else 0.0
+        if shot == "doll":                                       # he hangs alone in the mist ... threads ... her hands ... her face
+            j = .30 * pulse(4) + .34 * pulse(8) + .40 * pulse(10)
+            aw = ease((b - 6.0) / 4.6)
+            k = ease((b - 1.0) / 11.0)
+            c0, c1 = np.array([-.75, YS - 2.5, z0 + .85]), np.array([.55, YS - 5.6, z0 + 2.05])
+            t0, t1 = np.array([0, YS, z0 + 1.25]), np.array([0, YS + 1.6, z0 + 4.05])
+            return j, .10 + .06 * k, aw, {q: .10 + .5 * j for q in pu.SHO}, (c0 * (1 - k) + c1 * k, t0 * (1 - k) + t1 * k, 40 + 14 * k, 4 - 4 * k)
+        if shot == "strings":                                    # the hands from close by, jerking on every beat
+            j = max(.9 * pulse(q) for q in range(0, 6))
+            k = n / 59
+            return j, .30 + .2 * j, 1.0, {q: (.15 + .85 * pulse(2 * i + (q[0] == "L"))) if True else 0 for i, q in enumerate(pu.SHO)}, \
+                (np.array([-2.3 + 1.2 * k, YS - 1.7, z0 + 3.7 + .3 * k]), np.array([-.25 + .2 * k, YS + 2.4, z0 + 4.6]), 46, -7 + 9 * k)
+        j = ease((b - .2) / .8) * (1 - .25 * pulse(2)) * (1 + .0 * b)         # spell: hauled up into the air, sword high, she leans over him
+        k = ease(n / 71)
+        return min(1, j), .35 + 1.0 * ease(b / 3), 1.0, {q: .35 + .6 * min(1, j) for q in pu.SHO}, (np.array([1.5 - 1.9 * k, YS - 3.6 - 2.2 * k, z0 + .55 + .25 * k]), np.array([0, YS + 1.2, z0 + 3.4 + .5 * k]), 58 + 6 * k, 6 - 8 * k)
+
+    def world(q):                                                 # from her own units to the scene
+        return np.array(D["root"].location) + np.asarray(q) * G
+
+    def pose(n, key_it):
+        j, lift, aw, pull, (cp, ct, fov, roll) = state(n)
+        t = n / 30
+        P = limp(t, j, lift)
+        hero.put(K, P, n if key_it else None)
+        W = {}
+        for i, q in enumerate(pu.SHO):
+            sd = -1 if q[0] == "R" else 1
+            low = q[1] == "2"
+            hide = 1 - aw
+            base = np.array([sd * (.385 if not low else .235), -.50 if not low else -.56, 1.50 if not low else 1.13])
+            W[q] = base + [sd * .03 * math.sin(t * 1.9 + i), .02 * math.sin(t * 1.4 + i * 2), .16 * pull[q] + .02 * math.sin(t * 2.2 + i) - .02 * hide]
+        pu.pose(D, W, {q: .30 + .55 * pull[q] for q in W}, (30 - 12 * aw + 4 * math.sin(t * .9), 3 * math.sin(t * .7), 7 * math.sin(t * .6) + (5 if shot == "strings" else 0)))
+        D["root"].location = (0, YS + 3.6 + 4.0 * (1 - aw), z0 - 1.9 - .2 * (1 - aw))
+        if key_it:
+            aim(cam, cp.tolist(), ct.tolist(), roll)
+            cam.data.angle_y, cam.data.dof.focus_distance, cam.data.dof.aperture_fstop = math.radians(fov), float(np.linalg.norm(ct - cp)), 3.4 if shot == "strings" else 5.6
+            for o, p in [(cam, "location"), (cam, "rotation_quaternion"), (cam.data, "lens"), (cam.data.dof, "focus_distance"), (D["root"], "location")] + \
+                    [(o, p) for q, o in D.items() if hasattr(o, "rotation_quaternion") and q not in ("root", "face") for p in ("location", "rotation_quaternion")]:
+                o.keyframe_insert(p, frame=n)
+        return P, C.points(P["chest"], t * .55 + 1, .10 + .25 * j, 1.30, .5), aw, j
+    for n in sorted({n + d for n in todo for d in (-1, 0, 1)}):
+        pose(n, True)
+    for n in todo:
+        A, B = pose(n - 1, False)[1], pose(n + 1, False)[1]
+        P, cape, aw, j = pose(n, False)
+        C.set(cape, (B - A) * 15)
+        key.energy, rim.energy, rim2.energy = 420 * (.45 + .55 * aw), 900 * (.10 + .90 * aw), 700 * aw ** 1.3
+        D["pearl"].default_value = .02 + 3.0 * aw ** 2
+        face.energy, glow.energy = 520 * aw ** 1.5, 60 * aw + 260 * j
+        D["eye"].default_value = 45 * ease((aw - .62) / .3) * (1 + 2.0 * j)
+        for g in D["glow"]:
+            g.default_value = 6 * aw ** 1.5 + 12 * j * aw
+        D["string_mat"].node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = (1.6 + 7 * aw) * (1 + 1.8 * j)
+        sc.frame_set(n)
+        bpy.context.view_layer.update()
+        tip = lambda q, i: np.array(D["tips" + q][i].matrix_world.translation)
+        at = lambda name, off=(0, 0, 0): np.array(root.location) + P[name][0] + P[name][1] @ np.array(off, float)
+        ends = [("R1", 0, at("handR", (0, .03, -.03)), 0), ("R1", 1, at("handR", (0, .02, -.10)), 0), ("R1", 2, at("elbowR", (0, .05, 0)), 0), ("R1", 3, at("upperR", (-.06, 0, .03)), 0), ("R1", 4, at("sword", (0, 0, .45)), 0),
+                ("L1", 0, at("handL", (0, .03, -.03)), 0), ("L1", 1, at("handL", (0, .02, -.10)), 0), ("L1", 2, at("elbowL", (0, .05, 0)), 0), ("L1", 3, at("upperL", (.06, 0, .03)), 0), ("L1", 4, at("head", (.06, 0, .20)), 0),
+                ("R2", 0, at("kneeR", (0, -.06, .03)), 0), ("R2", 1, at("footR", (0, -.10, .05)), 0), ("R2", 2, at("pelvis", (-.13, .05, .08)), 0), ("R2", 3, at("chest", (-.10, .13, .36)), 0),
+                ("L2", 0, at("kneeL", (0, -.06, .03)), 0), ("L2", 1, at("footL", (0, -.10, .05)), 0), ("L2", 2, at("pelvis", (.13, .05, .08)), 0), ("L2", 3, at("chest", (.10, .13, .36)), 0), ("R2", 4, at("head", (-.06, 0, .20)), 0)]
+        S.set([(tip(q, i), e, s) for q, i, e, s in ends])
+        gc.sun_beams(land, cam, math.degrees(cam.data.angle_y), sc, (0, 99, 0), n)
+        sc.frame_set(n)
+        yield n
+
+
 def hero_arm_names():
     return [p + s for p in ("upper", "elbow", "fore", "hand") for s in "RL"] + ["sword"]
 
@@ -266,7 +412,7 @@ def main():
     if not todo:
         return
     t0 = time.time()
-    for n in (ride_shot if a.shot in PLACE else fight_shot)(bpy, sc, a, a.shot, todo):
+    for n in (ride_shot if a.shot in PLACE else doll_shot if a.shot in ('doll', 'strings', 'spell') else fight_shot)(bpy, sc, a, a.shot, todo):
         tmp = out / f"part_{a.shot}_{n:04d}.png"
         sc.render.filepath = str(tmp)
         bpy.ops.render.render(write_still=True)
