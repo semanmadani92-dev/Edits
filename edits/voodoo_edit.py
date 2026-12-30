@@ -89,7 +89,13 @@ def picture(shot, x):
     fab, fba = flow(have[k0], have[k1])
     a = cv2.remap(A, GX - t * fab[..., 0], GY - t * fab[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     c = cv2.remap(B, GX - (1 - t) * fba[..., 0], GY - (1 - t) * fba[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-    return cv2.addWeighted(a, 1 - t, c, t, 0)
+    out = cv2.addWeighted(a, 1 - t, c, t, 0)
+    if shot == "free":                                              # thin swinging strings: where both directions disagree, no guessing
+        back = cv2.remap(fba, GX + fab[..., 0], GY + fab[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        off = np.linalg.norm(fab + back, axis=2) * 1080 / W + .25 * np.abs(a.astype("f4") - c).max(2)
+        w = cv2.GaussianBlur(np.clip((off - 6) / 8, 0, 1), (0, 0), 6 * W / 1080)[..., None]
+        out = (out * (1 - w) + (A if t < .5 else B) * w).astype("u1")
+    return out
 
 
 def project(shot, n, pts):
@@ -218,6 +224,7 @@ def ghost(f, n, work):
     for sig, a in ((2, .9), (9, 1.6), (34, 3.2)):
         red += cv2.GaussianBlur(e, (0, 0), sig * s) * a
     L = (body * .62 + soft * .38) * fog[..., None] * 1.25 * k
+    L = .42 * (1 - np.exp(-L / .42))                                                                              # never brighter than smoke
     L = L * (1 - np.clip(eyes * 1.5, 0, 1))[..., None]
     re = min(1.0, max(0.0, (n - 56) / 16))
     L = L + (red * flare * re)[..., None] * np.array([.020, .016, .62], "f4") + (np.clip(eyes * 2, 0, 1) * re)[..., None] * np.array([.05, .07, 1.0], "f4")
