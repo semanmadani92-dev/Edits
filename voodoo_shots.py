@@ -281,6 +281,51 @@ def stand(n):
     return P
 
 
+FPSB, CUT = 30 * 60 / 154.0, 12                                # pictures per beat; the picture of the cut
+
+
+def string_state(shot, n, z0=0.0, ys=0.0):
+    """jerk, lift, camera (place, target, angle, roll)"""
+    import numpy as np
+    b = n / FPSB
+    pulse = lambda q: math.exp(-(b - q) * 3.2) * ease((b - q) * 5 + .5) if b > q - .1 else 0.0
+    V = lambda x, y, z: np.array([x, ys + y, z0 + z])
+    if shot == "hang":
+        k = ease(b / 12)
+        return .30 * pulse(4) + .34 * pulse(8) + .42 * pulse(10), .10 + .06 * k, (V(-.75 + 1.2 * k, -2.0 - 3.0 * k, 1.75 - .7 * k), V(0, 0, 1.55 + 1.05 * k), 40 + 12 * k, 5 - 5 * k)
+    if shot == "pull":
+        k = n / 59
+        j = max(.9 * pulse(q) for q in range(6))
+        return j, .30 + .2 * j, (V(-1.1 + .8 * k, -1.7, 3.5 - .3 * k), V(0, 0, 1.45), 48, -10 + 14 * k)
+    if shot == "yank":
+        k = ease(n / 71)
+        return min(1, ease((b - .2) / .8) * (1 - .25 * pulse(2))), .35 + 1.0 * ease(b / 3), (V(1.5 - 1.9 * k, -3.3 - 1.2 * k, .55), V(0, 0, 2.1 + .9 * k), 56 + 6 * k, 6 - 8 * k)
+    if shot == "free":
+        k, a1 = ease(n / 131), ease((n - 70) / 30)
+        return .35 * a1, 0.0, (V(1.5 - 2.1 * k, -3.3 - .5 * a1, .55 + .1 * k), V(0, 0, 1.25 + .45 * a1), 50 + 6 * a1, 5 - 5 * k)
+    f = max(0, n - CUT - 3) / 30
+    k = ease(n / 47)
+    return 1 - .75 * ease((n - CUT - 6) / 10), max(.02, 1.35 - 4.9 * f * f), (V(-.9 + .7 * k, -3.6 + .5 * k, .8), V(0, 0, 2.5 - 1.3 * ease((n - CUT) / 16)), 54, -6 + 6 * k)
+
+def string_pose(shot, n):
+    """All parts of the knight for one picture, around his own spot on the ground."""
+    import hero
+    import numpy as np
+    j, lift, _ = string_state(shot, n)
+    P = stand(n) if shot == "free" else limp(n / 30, j, lift)
+    if shot == "cut":                                           # one wide sweep over his head
+        w = ease((n - CUT + 5) / 10)
+        ang = math.radians(-75 + 150 * w)
+        P["sword"] = (P["sword"][0], hero.frame(z=hero.norm(np.array([math.sin(ang), -.15, math.cos(ang)])), y=np.array([0, -1., 0])))
+    return P
+
+
+def string_cape(C, shot, n, P):
+    j = string_state(shot, n)[0]
+    up = min(1.0, max(0.0, (n - CUT - 3) / 14)) if shot == "cut" else 0
+    return C.points(P["chest"], n / 30 * .55 + 1, .10 + .25 * j + .5 * up * (1 - up), 1.30, .5)
+
+
 def string_mat(bpy, z0):
     """Molten thread that fades into the black sky, so nobody sees who holds it."""
     m = bpy.data.materials.new("thread")
@@ -303,7 +348,7 @@ def string_shot(bpy, sc, a, shot, todo):
     import gothic_castle as gc
     import hero
     import places
-    import puppeteer as pu
+    import threads
     from mathutils import Vector
     places.LOOK["swamp"].update(sky=.026, tint=(.50, .62, 1.25), haze=(.013, .016, .032), mist=(4, 62), keep=.90, sun=-150)
     land = places.build(bpy, sc, "swamp", a.quality, (0, LENGTH[shot]))
@@ -320,10 +365,7 @@ def string_shot(bpy, sc, a, shot, todo):
         o.parent = root
     C = hero.Cape(bpy, root)
     mat, power = string_mat(bpy, z0)
-    PTS = [("handR", (0, .03, -.03)), ("elbowR", (0, .05, 0)), ("upperR", (-.06, 0, .03)), ("sword", (0, 0, .45)),
-           ("handL", (0, .03, -.03)), ("elbowL", (0, .05, 0)), ("upperL", (.06, 0, .03)), ("head", (.06, 0, .20)), ("head", (-.06, 0, .20)),
-           ("kneeR", (0, -.06, .03)), ("footR", (0, -.10, .05)), ("kneeL", (0, -.06, .03)), ("footL", (0, -.10, .05)), ("chest", (-.10, .13, .36)), ("chest", (.10, .13, .36))]
-    S = pu.Strings(bpy, mat, 2 * len(PTS), .0026)
+    T = threads.Threads(bpy, K, mat, shot)
     cam = camera(bpy, sc)
 
     def lamp(name, kind, e, col, loc, to, size):
@@ -340,45 +382,17 @@ def string_shot(bpy, sc, a, shot, todo):
     rim = lamp("rim", "AREA", 700, (1, .30, .10), (3.5, YS + 4.5, z0 + 4.5), he, 1.5)
     lamp("rim2", "AREA", 420, (.40, .50, 1), (-3.8, YS + 4.5, z0 + 4.0), he, 1.5)
     glow = lamp("glow", "POINT", 0, (1, .28, .08), (0, YS + .5, z0 + 3.4), he, .4)
-    FPSB, CUT = 30 * 60 / 154.0, 12
-
-    def state(n):
-        """jerk, lift, camera (place, target, angle, roll)"""
-        b = n / FPSB
-        pulse = lambda q: math.exp(-(b - q) * 3.2) * ease((b - q) * 5 + .5) if b > q - .1 else 0.0
-        V = lambda x, y, z: np.array([x, YS + y, z0 + z])
-        if shot == "hang":
-            k = ease(b / 12)
-            return .30 * pulse(4) + .34 * pulse(8) + .42 * pulse(10), .10 + .06 * k, (V(-.75 + 1.2 * k, -2.0 - 3.0 * k, 1.75 - .7 * k), V(0, 0, 1.55 + 1.05 * k), 40 + 12 * k, 5 - 5 * k)
-        if shot == "pull":
-            k = n / 59
-            j = max(.9 * pulse(q) for q in range(6))
-            return j, .30 + .2 * j, (V(-1.1 + .8 * k, -1.7, 3.5 - .3 * k), V(0, 0, 1.45), 48, -10 + 14 * k)
-        if shot == "yank":
-            k = ease(n / 71)
-            return min(1, ease((b - .2) / .8) * (1 - .25 * pulse(2))), .35 + 1.0 * ease(b / 3), (V(1.5 - 1.9 * k, -3.3 - 1.2 * k, .55), V(0, 0, 2.1 + .9 * k), 56 + 6 * k, 6 - 8 * k)
-        if shot == "free":
-            k, a1 = ease(n / 131), ease((n - 70) / 30)
-            return .35 * a1, 0.0, (V(1.5 - 2.1 * k, -3.3 - .5 * a1, .55 + .1 * k), V(0, 0, 1.25 + .45 * a1), 50 + 6 * a1, 5 - 5 * k)
-        f = max(0, n - CUT - 3) / 30
-        k = ease(n / 47)
-        return 1 - .75 * ease((n - CUT - 6) / 10), max(.02, 1.35 - 4.9 * f * f), (V(-.9 + .7 * k, -3.6 + .5 * k, .8), V(0, 0, 2.5 - 1.3 * ease((n - CUT) / 16)), 54, -6 + 6 * k)
 
     def pose(n, key_it):
-        j, lift, (cp, ct, fov, roll) = state(n)
-        P = stand(n) if shot == "free" else limp(n / 30, j, lift)
-        if shot == "cut":                                       # one wide sweep over his head
-            w = ease((n - CUT + 5) / 10)
-            ang = math.radians(-75 + 150 * w)
-            P["sword"] = (P["sword"][0], hero.frame(z=hero.norm(np.array([math.sin(ang), -.15, math.cos(ang)])), y=np.array([0, -1., 0])))
+        j, lift, (cp, ct, fov, roll) = string_state(shot, n, z0, YS)
+        P = string_pose(shot, n)
         hero.put(K, P, n if key_it else None)
         if key_it:
             aim(cam, cp.tolist(), ct.tolist(), roll)
             cam.data.angle_y, cam.data.dof.focus_distance, cam.data.dof.aperture_fstop = math.radians(fov), float(np.linalg.norm(V0 - cp)), 4.0
             for o, p in ((cam, "location"), (cam, "rotation_quaternion"), (cam.data, "lens"), (cam.data.dof, "focus_distance")):
                 o.keyframe_insert(p, frame=n)
-        up = min(1.0, max(0.0, (n - CUT - 3) / 14)) if shot == "cut" else 0
-        return P, C.points(P["chest"], n / 30 * .55 + 1, .10 + .25 * j + .5 * up * (1 - up), 1.30, .5), j
+        return P, string_cape(C, shot, n, P), j
     V0 = np.array([0, YS, z0 + 1.6])
     for n in sorted({n + d for n in todo for d in (-1, 0, 1)}):
         pose(n, True)
@@ -389,26 +403,7 @@ def string_shot(bpy, sc, a, shot, todo):
         flash = math.exp(-abs(n - CUT) / 2.2) if shot == "cut" else (.6 * math.exp(-max(0, n - 94) / 9) if n >= 92 else 0) if shot == "free" else 0
         glow.energy, rim.energy = 25 + 160 * j + 500 * flash, 700 * (.45 + .55 * j)
         power.default_value = (3.5 if shot == "hang" else 6) * (1 + 1.6 * j) * (1 + 2 * flash)
-        rows, loose = [], []
-        for i, (name, off) in enumerate(PTS):
-            p = np.array(root.location) + P[name][0] + P[name][1] @ np.array(off, float)
-            q = (i * 7 % 15) / 14 - .5
-            top = np.array([p[0] * .6 + 1.3 * q, YS + .5 + .4 * math.sin(i * 2.1), z0 + 9.0])
-            t = (n - CUT - (i * 4 % 15) * .22) / 30
-            if shot == "free":                                  # short ends on the armour, long ends swinging behind him
-                t, w = n / 30, math.sin(n / 30 * 1.6 + i * 1.7)
-                rows.append((p, p + np.array([.12 * w + .10, .10 + .05 * w, -.26 - .16 * (i % 3) / 2]), .03))
-                x = np.array([(i / 14 - .5) * 4.6, YS + 1.2 + 1.6 * (i * 5 % 7) / 6, 0])
-                loose.append((x + [.45 * w, .2 * math.cos(t * 1.3 + i), z0 + 1.7 + 1.5 * (i * 4 % 9) / 8], x + [0, 0, z0 + 9], .10 * w))
-            elif shot != "cut" or t <= 0:
-                rows.append((p, top, .10 * (1 - j) * (i % 3) / 2))
-                loose.append((top, top + [0, 0, .01], 0))
-            else:                                               # the lower half drops, the upper half whips away
-                c = p + (top - p) * .16
-                fall = p + np.array([.10 * math.sin(i + 9 * t), .06, -.45]) * min(1, t * 3)
-                rows.append((p, c * max(0, 1 - 4 * t) + fall * min(1, 4 * t), .05))
-                loose.append((c + np.array([.5 * math.sin(i * 3 + 14 * t) * t, 0, 9 * t]), top, -.25 * math.sin(20 * t + i) * t))
-        S.set(rows + loose)
+        T.set(n, P, cape, np.array(root.location))
         gc.sun_beams(land, cam, math.degrees(cam.data.angle_y), sc, (0, 99, 0), n)
         sc.frame_set(n)
         yield n
