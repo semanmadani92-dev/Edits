@@ -82,7 +82,7 @@ def material(name, col=(.5, .5, .5), rough=.6, **kw):
     return m
 
 
-def textured(name, stem, scale, dark=1.0, bump=.5, sat=.75):
+def textured(name, stem, scale, dark=1.0, bump=.5, sat=.75, deep=.02):
     m = material(name)
     n, l = m.node_tree.nodes, m.node_tree.links
     b = n["Principled BSDF"]
@@ -107,7 +107,7 @@ def textured(name, stem, scale, dark=1.0, bump=.5, sat=.75):
     l.new(img("rough").outputs[0], b.inputs["Roughness"])
     bp = n.new("ShaderNodeBump")
     bp.inputs["Strength"].default_value = bump
-    bp.inputs["Distance"].default_value = .02
+    bp.inputs["Distance"].default_value = deep
     l.new(img("displacement").outputs[0], bp.inputs["Height"])
     l.new(bp.outputs[0], b.inputs["Normal"])
     return m
@@ -141,7 +141,7 @@ mottle(CLOTH, (.24, .19, .13), (.52, .45, .36), 7)
 IRON = material("iron", (.05, .045, .04), .5, Metallic=1)
 WOOD = textured("wood", "wood", (1.6, 1.6, .7), .55, .9)
 BOARD = textured("board", "wood", (1.6, 1.6, .7), 1.5, .6, .9)
-GROUND = textured("ground", "ground", (.35, .35, .35), .42, 1.0, .25)
+GROUND = textured("ground", "ground", (.8, .8, .8), .36, 1.0, .25, .09)
 
 # ---------------------------------------------------------------- the body
 src = glob.glob(f"{D}/dl/**/human_base_meshes_bundle.blend", recursive=True)[0]
@@ -687,9 +687,9 @@ else:
     l.new(tint.outputs[0], mix.inputs[2])
     l.new(mix.outputs[0], bg.inputs[0])
     bg.inputs[1].default_value = .17
-    sun("rim", 6.0, (1, .80, .58), (-.38, -1, -.75), 1.2)
+    sun("rim", 4.5, (1, .70, .42), (-.38, -1, -.75), 1.2)
     sun("rim2", 1.8, (.80, .88, 1), (.85, -.7, -.35), 4)
-    sun("fill", .35, (1, .86, .70), (.7, 1, -.45), 12)
+    sun("fill", .55, (1, .84, .68), (.55, 1, .10), 14)   # light bounced up into his face
 
 cam = bpy.data.cameras.new("cam")
 co_ = link(bpy.data.objects.new("cam", cam))
@@ -697,7 +697,7 @@ sc.camera = co_
 if A.close:
     co_.location, aim, cam.lens = (-.5, -3.6, FEET + .75), V((0, 0, FEET + 1.18)), 62
 else:
-    co_.location, aim, cam.lens = (-1.0, -6.6, -.25), V((.0, 0, 2.32)), 62
+    co_.location, aim, cam.lens = (-1.0, -6.6, -.25), V((.0, 0, 2.16)), 60
 co_.rotation_mode = "QUATERNION"
 co_.rotation_quaternion = (aim - co_.location).to_track_quat("-Z", "Y")
 sc.render.engine = "CYCLES"

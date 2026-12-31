@@ -1,6 +1,6 @@
 """Put the storm behind the crucifixion render and finish the picture.
 
-python3 cross_grade.py FIGURE.png SKY.hdr --out OUT.png [--yaw -9] [--pitch 21] [--vfov 60]
+python3 cross_grade.py FIGURE.png SKY.hdr --out OUT.png [--yaw -10] [--pitch 23] [--vfov 60]
 """
 import argparse
 
@@ -13,8 +13,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("figure")
 ap.add_argument("sky")
 ap.add_argument("--out", required=True)
-ap.add_argument("--yaw", type=float, default=-9)
-ap.add_argument("--pitch", type=float, default=21)
+ap.add_argument("--yaw", type=float, default=-10)
+ap.add_argument("--pitch", type=float, default=23)
 ap.add_argument("--vfov", type=float, default=60)
 A = ap.parse_args()
 
@@ -36,22 +36,24 @@ sy, sx = np.unravel_index(np.argmax(top), top.shape)      # where the light brea
 print("light at", sx, sy)
 warm = np.array([.66, .86, 1.0], np.float32)
 hot = np.clip((dark - .50) / .5, 0, 1.5) * warm
-dark = dark + hot * .25
+dark = dark * 1.12 + hot * .45
 
 # light leaking round his edges, then the picture itself
 inner = 1 - cv2.GaussianBlur(al, (0, 0), w / 160)[..., None]
 wrap = cv2.GaussianBlur(dark, (0, 0), w / 60) * inner * al
 im = fg * al + dark * (1 - al) + wrap * .55
 
-seen = (hot * (1 - al)).astype(np.float32)
+seen = (hot * (1 - .7 * al)).astype(np.float32)
 rays = seen.copy()
 for k in range(6):                                        # shafts, cut by the cross and by him
     m = cv2.getRotationMatrix2D((float(sx), float(sy)), 0, 1 + .035 * 2 ** k)
     rays = .5 * rays + .5 * cv2.warpAffine(rays, m, (w, h))
-glow = sum(cv2.GaussianBlur(seen, (0, 0), w / d) for d in (14, 34, 90)) / 3
+rays *= 1 - .93 * al                                      # keep his face clear
+glow = sum(cv2.GaussianBlur(seen, (0, 0), w / d) for d in (14, 34, 90)) / 3 * (1 - .82 * al)
 haze = np.array([.17, .20, .24], np.float32) * np.clip((yy - .66) / .3, 0, 1) * (1 - np.clip((yy - .90) / .1, 0, 1))
-out = 1 - ((1 - np.clip(im, 0, 1)) * (1 - np.clip(rays * .9, 0, 1)) * (1 - np.clip(glow * .55, 0, 1))
+out = 1 - ((1 - np.clip(im, 0, 1)) * (1 - np.clip(rays * .8, 0, 1)) * (1 - np.clip(glow * .95, 0, 1))
            * (1 - haze * .55 * (1 - .5 * al)))
+out *= 1.12
 g = out.mean(2, keepdims=True)
 out = out * (np.array([1.08, 1.0, .93], np.float32) * (1 - g) + np.array([.90, 1.0, 1.08], np.float32) * g)
 y, x = np.mgrid[0:h, 0:w]
