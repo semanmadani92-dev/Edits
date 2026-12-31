@@ -23,13 +23,13 @@ ap.add_argument("--width", type=int, default=540)
 ap.add_argument("--samples", type=int, default=64)
 ap.add_argument("--clay", action="store_true", help="grey, evenly lit: to check the pose")
 ap.add_argument("--close", action="store_true", help="camera on the upper body")
+ap.add_argument("--save", help="only build, and keep the scene as this .blend")
 A = ap.parse_args(sys.argv[1:])
 D = A.assets
 random.seed(4)
 V = Vector
 
 FEET = 1.45                     # height of his feet above the ground
-BEAM = FEET + 1.50              # height of the cross-beam
 WOOD_Y = 0.135                  # front face of the wood; he faces -Y
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -117,7 +117,7 @@ SKIN = material("skin", (.36, .19, .115), .5, Subsurface_Weight=.12, Subsurface_
 HAIR = material("hair", (.018, .010, .006), .45)
 CLOTH = material("cloth", (.50, .44, .35), .9, Sheen_Weight=.3)
 ROPE = material("rope", (.20, .13, .07), .95)
-THORN = material("thorn", (.055, .032, .018), .8)
+THORN = material("thorn", (.13, .085, .05), .75)
 def mottle(m, a, b, scale):
     """Uneven skin: sun, dust and dirt."""
     n, l = m.node_tree.nodes, m.node_tree.links
@@ -155,7 +155,7 @@ body.data.materials.append(SKIN)
 for v in body.data.vertices:                # leaner than the model comes
     k = min(1, max(0, (v.co.z - .15) / .1)) * min(1, max(0, (1.40 - v.co.z) / .08))
     waist = math.exp(-((v.co.z - 1.08) / .10) ** 2) if abs(v.co.x) < .2 else 0
-    v.co -= v.normal * (.006 + .006 * waist) * k
+    v.co -= v.normal * (.007 + .001 * waist) * k
 
 # joint: (rest head, rest tail, parent). Left side is +X.
 J = {
@@ -192,17 +192,33 @@ dm.use_deform_preserve_volume = True
 body.modifiers.move(body.modifiers.find(dm.name), 0)        # pose first, sculpted detail after
 
 # where each bone points (world directions) and how far it rolls about itself
-AIM = {
-    "hips": ((.04, .02, 1), 0), "spine": ((-.05, -.02, 1), 0), "chest": ((-.07, -.10, 1), 0),
-    "neck": ((-.14, -.55, 1), 0), "head": ((-.34, -.62, .80), 0),
-    "clav.L": ((1, .02, .42), 0), "clav.R": ((-1, .02, .36), 0),
-    "upper.L": ((1, .08, .40), 0), "upper.R": ((-1, .08, .34), 0),
-    "fore.L": ((1, .07, .37), 0), "fore.R": ((-1, .07, .31), 0),
-    "hand.L": ((1, -.12, .22), 70), "hand.R": ((-1, -.12, .16), -70),
-    "thigh.L": ((-.06, -.42, -1), 0), "thigh.R": ((.16, -.40, -1), 0),
-    "shin.L": ((-.17, .36, -1), 0), "shin.R": ((.02, .36, -1), 0),
+AIM = {                                     # weight hanging from the arms, chest leaning, head fallen
+    "hips": ((-.03, .02, 1), 0), "spine": ((-.10, -.03, 1), 0), "chest": ((-.17, -.09, 1), 0),
+    "neck": ((-.40, -.50, .9), 0), "head": ((-.52, -.62, .72), 0),
+    "clav.L": ((1, .02, .75), 0), "clav.R": ((-1, .02, .62), 0),
+    "upper.L": ((1, .06, .72), 0), "upper.R": ((-1, .06, .72), 0),
+    "fore.L": ((1, .06, .80), 0), "fore.R": ((-1, .06, .80), 0),
+    "hand.L": ((1, -.10, .50), 70), "hand.R": ((-1, -.10, .50), -70),
+    "thigh.L": ((-.12, -.36, -1), 0), "thigh.R": ((.10, -.42, -1), 0),
+    "shin.L": ((-.17, .32, -1), 0), "shin.R": ((.02, .36, -1), 0),
     "foot.L": ((-.10, -.45, -1), 0), "foot.R": ((.06, -.45, -1), 0),
 }
+
+
+def wrist(s):
+    p, prev = None, None
+    for n in ("hips", "spine", "chest", "clav" + s, "upper" + s, "fore" + s, "hand" + s):
+        h, t = V(J[n][0]), V(J[n][1])
+        p = h if p is None else p + prev[1] @ (h - prev[0])
+        prev = (h, (t - h).rotation_difference(V(AIM[n][0]).normalized()).to_matrix())
+    return p
+
+
+lo, hi = .3, 1.6                            # both wrists on one level: the beam is straight
+for _ in range(20):
+    z = (lo + hi) / 2
+    AIM["upper.R"] = ((-1, .06, z), 0)
+    lo, hi = (z, hi) if wrist(".R").z < wrist(".L").z else (lo, z)
 pos = {}
 for n, (h, t, p) in J.items():
     h, t = V(h), V(t)
@@ -229,6 +245,19 @@ mr.levels = mr.render_levels = 2
 # freeze the pose and hang him in place
 dg = bpy.context.evaluated_depsgraph_get()
 me = bpy.data.meshes.new_from_object(body.evaluated_get(dg))
+dm.show_viewport = False
+rest = np.array([v.co for v in body.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices])
+assert len(rest) == len(me.vertices)
+for v, (x, y, z) in zip(me.vertices, rest):  # ribs and a hollow belly
+    if abs(x) > .19 or not .92 < z < 1.34:
+        continue
+    ax = abs(x)
+    chest = min(1, max(0, (z - 1.07) / .04)) * min(1, max(0, (1.27 - z) / .06)) * min(1, max(0, (ax - .035) / .03))
+    rib = math.sin((z + ax * (.55 if y < 0 else -.35)) / .029 * math.pi) * .5
+    v.co += v.normal * .0052 * rib * chest
+    if y < .02:
+        arch = 1.115 - ax * 1.1               # the edge of the rib cage
+        v.co -= v.normal * .013 * math.exp(-((z - arch + .055) / .045) ** 2) * max(0, 1 - ax / .13)
 bpy.data.objects.remove(body)
 bpy.data.objects.remove(rig)
 him = link(bpy.data.objects.new("him", me))
@@ -294,108 +323,210 @@ def scalp_points(n, keep):
     return out
 
 
-hair = []
-for p, n in scalp_points(9000, lambda c: c.z > 1.525 and (c.z > 1.615 or c.y > -.075 + (1.64 - c.z) * .75)):
-    c = R_HEAD.inverted() @ (p - V((0, dy, FEET)) - pos["head"][0]) + V(J["head"][0])
-    side = 1 if c.x + .004 * math.sin(c.y * 90) > 0 else -1      # parted in the middle, combed off the face
+def restpt(p):
+    return R_HEAD.inverted() @ (p - V((0, dy, FEET)) - pos["head"][0]) + V(J["head"][0])
+
+
+def locks(points, n_locks, make, tighten):
+    """Strands grouped round guides, so they hang in wet locks instead of a curtain."""
+    from mathutils.kdtree import KDTree
+    guides = points[:n_locks]
+    lines = [make(p, n) for p, n in guides]
+    kd = KDTree(n_locks)
+    for i, (p, _) in enumerate(guides):
+        kd.insert(p, i)
+    kd.balance()
+    out = []
+    for p, n in points[n_locks:]:
+        g, i, _ = kd.find(p)
+        off, ln = p - g, lines[i]
+        fray = V([random.gauss(0, 1) for _ in range(3)]) * .0022
+        stop = random.uniform(.72, 1.0) * (len(ln) - 1)
+        st = []
+        for j, q in enumerate(ln):
+            t = j / (len(ln) - 1)
+            st.append(q + off * (1 - tighten * min(1, t * 1.7)) + fray * t * 1.6)
+            if j > stop:
+                break
+        out.append(st)
+    return out
+
+
+def scalp_lock(p, n):
+    c = restpt(p)
+    side = 1 if c.x > .012 else -1
     front = max(0, min(1, (-.02 - c.y) / .08)) * max(0, 1 - abs(c.x) / .085)
-    comb = (R_HEAD @ V((side, .75 * front + .1, -.25))).normalized()
-    hair.append(hang(p, n * .15 + comb, random.uniform(.22, .36), 20, lift=random.uniform(.002, .013),
-                     comb=comb, held=round(1 + 4 * front + 1 * max(0, 1 - abs(c.x) / .06))))
-for k_, st in enumerate(hair):              # loose waves, in locks
-    a = noise.noise(st[0] * 38) * 9
+    comb = (R_HEAD @ V((side, .55 * front + .1, -.25))).normalized()
+    st = hang(p, n * .1 + comb, random.uniform(.17, .33), 22, lift=random.uniform(.003, .012),
+              comb=comb, held=round(1 + 3 * front))
+    a, b = random.uniform(0, 6), random.uniform(.45, .8)
     for i, q in enumerate(st):
-        f = (i / len(st)) ** 1.3
-        q += V((math.sin(a + i * .55), math.cos(a * 1.3 + i * .5) * .6, 0)) * .013 * f
-strands("hair", hair, .0009, HAIR)
-beard = []
-for p, n in scalp_points(2600, lambda c: 1.445 < c.z < 1.535 and c.y < -.055 - (1.535 - c.z) * .1 and c.z < 1.505 + abs(c.x) * .35):
-    beard.append(hang(p, n, random.uniform(.035, .085), 7, .003, random.uniform(.002, .012)))
-strands("beard", beard, .0009, HAIR)
+        f = (i / len(st)) ** 1.2
+        q += V((math.sin(a + i * b), .7 * math.cos(a + i * b), 0)) * .0085 * f
+    return st
+
+
+pts = scalp_points(15000, lambda c: c.z > 1.535 and (c.z > 1.622 or c.y > -.07 + (1.64 - c.z) * .8))
+random.shuffle(pts)
+strands("hair", locks(pts, 420, scalp_lock, .80), .00062, HAIR)
+pts = scalp_points(6000, lambda c: 1.445 < c.z < 1.53 and c.y < -.055 - (1.535 - c.z) * .1 and c.z < 1.500 + abs(c.x) * .4)
+random.shuffle(pts)
+strands("beard", locks(pts, 500, lambda p, n: hang(p, n, random.uniform(.016, .042), 7, .004, random.uniform(.002, .008)), .6),
+        .0006, HAIR)
 
 # ---------------------------------------------------------------- crown of thorns
 lines, thorns = [], []
 cen = V((0, -.043, 1.612))
-for k in range(5):
+for k in range(8):
     ring, ph = [], random.uniform(0, 6)
     for i in range(97):
         a = i / 96 * 2 * math.pi
         w = 1 + .05 * math.sin(a * 5 + ph)
-        q = V((math.sin(a) * .088 * w, -math.cos(a) * .110 * w,
-               .012 * math.sin(a * 4 + ph * 2) + .010 * math.cos(a) + .006 * (k - 2)))
+        q = V((math.sin(a) * (.092 + .0035 * (k % 3)) * w, -math.cos(a) * (.114 + .0035 * (k % 3)) * w,
+               .012 * math.sin(a * 4 + ph * 2) + .010 * math.cos(a) + .0065 * (k - 3.5)))
         ring.append(headpt(cen + q))
-        if i % 5 == k and i < 96:
+        if i % 6 == k % 6 and i < 96:
             d = (R_HEAD @ (V((q.x, q.y, 0)).normalized() + V([random.uniform(-.8, .8) for _ in range(3)]))).normalized()
-            thorns.append([ring[-1], ring[-1] + d * .016, ring[-1] + d * random.uniform(.03, .045)])
+            thorns.append([ring[-1], ring[-1] + d * .016, ring[-1] + d * random.uniform(.032, .055)])
     lines.append(ring)
-strands("crown", lines, .0042, THORN, taper=False)
+strands("crown", lines, .0040, THORN, taper=False)
 strands("thorns", thorns, .0024, THORN)
 
 # ---------------------------------------------------------------- loincloth
-SEG, ROWS = 220, 46
-top, bot = FEET + .945, FEET + .655
-hip = at("hips", .3)
-axis = lambda z: V((hip.x, hip.y - max(0, (hip.z - z)) * .30, z))
-rad = np.zeros((ROWS, SEG))
-for r in range(ROWS):
-    z = top + (bot - top) * r / (ROWS - 1)
-    for s in range(SEG):
-        a = 2 * math.pi * s / SEG
-        d = V((math.cos(a), math.sin(a), 0))
-        far = 0
-        o = axis(z) + d * .6
-        hit = bvh.ray_cast(o, -d, .6)       # from outside inwards: the outermost skin
+# a gathered strip of linen draped by simulation, a twisted roll round the hips, a knot, a hanging end
+SEG, ROWS = 240, 34
+hz = at("hips", .25)
+KNOT = math.radians(238)                    # his right hip, a little to the front
+
+
+def waist(a):
+    """Where the roll sits: (centre, outward direction, distance to the skin)."""
+    d = V((math.cos(a), math.sin(a), 0))
+    o = V((hz.x, hz.y, hz.z + .020 + .030 * math.cos(a) + .012 * math.sin(2 * a)))
+    best = .1
+    for dz in (-.02, 0, .02):
+        hit = bvh.ray_cast(o + V((0, 0, dz)) + d * .5, -d, .5)
         if hit[0] is not None:
-            far = .6 - hit[3]
-        rad[r, s] = far
-for r in range(1, ROWS):                    # cloth hangs: it never tucks back in under a bulge
-    rad[r] = np.maximum(rad[r], rad[r - 1] * .985)
-k = np.exp(-np.linspace(-2, 2, 15) ** 2)
-k /= k.sum()
-rad = np.array([np.convolve(np.r_[x[-7:], x, x[:7]], k, "valid") for x in rad])
+            best = max(best, .5 - hit[3])
+    return o, d, best
+
+
+W_ = [waist(2 * math.pi * i / SEG) for i in range(SEG)]
+wr_ = np.array([w[2] for w in W_])
+wr_ = np.convolve(np.r_[wr_[-6:], wr_, wr_[:6]], np.ones(13) / 13, "valid")
+
+
+def ring(a, out, dz=0.0):
+    f = (a / (2 * math.pi) % 1) * SEG
+    i = int(f)
+    o, d, _ = W_[i % SEG]
+    u = f - i
+    rr = wr_[i % SEG] * (1 - u) + wr_[(i + 1) % SEG] * u
+    q = o + V((math.cos(a), math.sin(a), 0)) * (rr + out)
+    q.y = min(q.y, WOOD_Y - .006 + max(0, out - .03) * .1)
+    q.z += dz
+    return q
+
+
 vs, fs = [], []
 for r in range(ROWS):
     t = r / (ROWS - 1)
     for s in range(SEG):
         a = 2 * math.pi * s / SEG
-        droop = .10 * math.sin(a - .6) * t + .035 * math.sin(3 * a + 1) * t
-        z = top + (bot - top) * t + droop + .018 * math.sin(a + .5)
-        n = noise.noise(V((math.cos(a) * 3.2, math.sin(a) * 3.2, t * 1.1 + 3)))
-        pleat = math.sin(a * 17 + n * 5 + t * 1.5) * (.003 + .012 * t)
-        swag = .007 * math.sin(t * 26 + 3.0 * math.sin(a - .4) + n * 4) * (1 - t * .6)
-        w = rad[r, s] + .012 + max(0, pleat) + swag * .8 + .006
-        c = axis(top + (bot - top) * t)
-        vs.append((c.x + math.cos(a) * w, min(c.y + math.sin(a) * w, WOOD_Y - .004), z))
+        n = noise.noise(V((math.cos(a) * 2.5, math.sin(a) * 2.5, 3)))
+        ln = .235 + .055 * math.cos(a - KNOT) + .05 * n
+        rip = math.sin(a * 23 + n * 9) * (.008 + .022 * min(1, t * 3))
+        vs.append(ring(a, .016 + .030 * min(1, t * 3) + rip, -ln * t))
         if r < ROWS - 1:
             fs.append((r * SEG + s, r * SEG + (s + 1) % SEG, (r + 1) * SEG + (s + 1) % SEG, (r + 1) * SEG + s))
-for i, v in enumerate(vs):                  # nothing may poke through
-    p = V(v)
-    for _ in range(3):
-        loc, nor, _i, dist = bvh.find_nearest(p)
-        if (p - loc).dot(nor) < .014 and dist < .12:
-            p = loc + nor * .015
-    vs[i] = p
-cl = mesh("cloth", vs, fs, CLOTH)
-cl.modifiers.new("t", "SOLIDIFY").thickness = .004
-m = cl.modifiers.new("s", "SUBSURF")
-m.levels = m.render_levels = 1
-# the loose end, knotted at his hip and blowing sideways
-vs, fs, N, M = [], [], 40, 14
-kn = V((hip.x + .175, hip.y - .02, top - .045))
+drape = mesh("drape", vs, fs, CLOTH)
+drape.vertex_groups.new(name="pin").add(list(range(SEG * 2)), 1, "REPLACE")
+
+kn = ring(KNOT, .034, -.012)
+kd_ = V((math.cos(KNOT), math.sin(KNOT), 0))
+kt = V((-kd_.y, kd_.x, 0))
+vs, fs, N, M = [], [], 56, 40
 for i in range(N):
     t = i / (N - 1)
-    c = kn + V((.05 * t + .20 * t * t, -.03 * t, -.42 * t + .10 * t * t))
     for j in range(M):
         u = j / (M - 1) - .5
-        wd = .035 + .14 * t ** .7
-        vs.append(c + V((u * wd * .8, .022 * math.sin(u * 13 + t * 5) * (.3 + t), u * wd * .45 + .012 * math.sin(t * 9 + u * 3))))
+        fan = min(1, t * 2.2)
+        vs.append(kn + kt * u * (.05 + .13 * fan) + kd_ * (.012 + .03 * t + .024 * math.sin(u * 31) * (.4 + .6 * fan))
+                  + V((0, 0, -.02 - (.50 + .10 * u) * t)))
         if i < N - 1 and j < M - 1:
             q = i * M + j
             fs.append((q, q + 1, q + M + 1, q + M))
 tail = mesh("tail", vs, fs, CLOTH)
-tail.modifiers.new("t", "SOLIDIFY").thickness = .004
-m = tail.modifiers.new("s", "SUBSURF")
-m.levels = m.render_levels = 2
+tail.vertex_groups.new(name="pin").add(list(range(M)), 1, "REPLACE")
+
+him.modifiers.new("hit", "COLLISION")
+him.collision.thickness_outer = .004
+him.collision.cloth_friction = 18
+FR = 34
+sc.frame_start, sc.frame_end = 1, FR
+for o in (drape, tail):
+    c = o.modifiers.new("cloth", "CLOTH")
+    st = c.settings
+    st.quality = 5
+    st.mass = .25
+    st.tension_stiffness = st.compression_stiffness = 12
+    st.shear_stiffness = 4
+    st.bending_stiffness = .06
+    st.air_damping = 2
+    st.vertex_group_mass = "pin"
+    c.collision_settings.distance_min = .004
+    c.collision_settings.use_self_collision = True
+    c.collision_settings.self_distance_min = .003
+    c.point_cache.frame_start, c.point_cache.frame_end = 1, FR
+import time
+T0 = time.time()
+for f in range(1, FR + 1):
+    sc.frame_set(f)
+print("cloth", round(time.time() - T0), "s")
+dg = bpy.context.evaluated_depsgraph_get()
+for o in (drape, tail):
+    m = bpy.data.meshes.new_from_object(o.evaluated_get(dg))
+    o.modifiers.clear()
+    o.data = m
+    for v in m.vertices:                    # nothing pokes through
+        loc, nor, _, dist = bvh.find_nearest(v.co)
+        if dist < .06 and (v.co - loc).dot(nor) < .004:
+            v.co = loc + nor * .005
+    o.modifiers.new("t", "SOLIDIFY").thickness = .0025
+    b_ = o.modifiers.new("s", "SUBSURF")
+    b_.levels = b_.render_levels = 1
+him.modifiers.clear()
+
+
+def roll(name, path, radius, turns, closed, seed):
+    """A twisted hank of cloth along a path: spiralling folds, uneven thickness."""
+    n, m = len(path), 40
+    vs, fs = [], []
+    for i, p in enumerate(path):
+        tn = (path[(i + 1) % n] - path[i - 1]).normalized() if closed or 0 < i < n - 1 else (path[min(i + 1, n - 1)] - path[max(i - 1, 0)]).normalized()
+        sx_ = tn.cross(V((0, 0, 1))).normalized()
+        sy_ = sx_.cross(tn)
+        a = i / n * 2 * math.pi
+        fat = 1 + .30 * noise.noise(V((math.cos(a) * 2, math.sin(a) * 2, seed)))
+        for j in range(m):
+            th = 2 * math.pi * j / m
+            h = th + turns * a
+            fold = .20 * math.sin(3 * h) + .13 * math.sin(7 * h + 2 * math.sin(3 * a)) + .06 * math.sin(13 * h + 5 * a)
+            rr = radius * fat * (1 + fold)
+            vs.append(p + sx_ * math.cos(th) * rr * .8 + sy_ * math.sin(th) * rr * 1.15)
+            if closed or i < n - 1:
+                fs.append((i * m + j, i * m + (j + 1) % m, ((i + 1) % n) * m + (j + 1) % m, ((i + 1) % n) * m + j))
+    return mesh(name, vs, fs, CLOTH)
+
+
+ang = [2 * math.pi * i / 420 for i in range(420)]
+roll("roll1", [ring(a, .016 + .006 * math.sin(3 * a), .010 * math.cos(3 * a)) for a in ang], .021, 4, True, 1)
+roll("roll2", [ring(a, .016 - .006 * math.sin(3 * a), -.020 - .010 * math.cos(3 * a)) for a in ang], .019, 5, True, 6)
+lp = []
+for i in range(70):                         # the knot: one loop over, one through
+    a = i / 69 * 2 * math.pi * 1.25 - .6
+    lp.append(kn + kt * math.sin(a) * .026 + V((0, 0, math.cos(a) * .034 - .004)) + kd_ * (.012 + .012 * math.sin(a * 2)))
+roll("knot", lp, .019, 2, False, 9)
 
 
 # ---------------------------------------------------------------- the cross
@@ -428,12 +559,11 @@ def timber(name, size, loc, seed):
 
 TH = .19
 wl, wr = at("hand.L", .05), at("hand.R", .05)
-beam_z = (wl.z + wr.z) / 2
-timber("post", (.21, TH, 4.9), (0, WOOD_Y + .012 + TH / 2, 1.45), 1)
-beam = timber("beam", (2.25, .16, .19), (0, WOOD_Y + .012 + .08, beam_z), 5)
-beam.data.transform(Matrix.Identity(4))
-beam.rotation_euler = (0, -math.atan2(wl.z - wr.z, wl.x - wr.x), 0)
-sign = timber("sign", (.40, .03, .17), (.01, WOOD_Y - .012, 3.62), 9)
+beam_z = (wl.z + wr.z) / 2 + .02
+top_z = beam_z + .72
+timber("post", (.175, TH, top_z + 1), (0, WOOD_Y + .012 + TH / 2, (top_z - 1) / 2), 1)
+beam = timber("beam", (1.95, .14, .155), (0, WOOD_Y + .012 + .08, beam_z), 5)
+sign = timber("sign", (.40, .03, .17), (.01, WOOD_Y - .012, top_z - .20), 9)
 sign.rotation_euler = (0, math.radians(-3), 0)
 tx = bpy.data.curves.new("inri", "FONT")
 tx.body = "I N R I"
@@ -443,7 +573,7 @@ tx.align_x = tx.align_y = "CENTER"
 tx.materials.append(THORN)
 to = link(bpy.data.objects.new("inri", tx))
 to.rotation_euler = (math.radians(90), math.radians(-3), 0)
-to.location = (.01, WOOD_Y - .036, 3.62)
+to.location = (.01, WOOD_Y - .036, top_z - .20)
 timber("step", (.24, .12, .07), (.0, WOOD_Y - .04, min(at("foot.L", 1).z, at("foot.R", 1).z) - .05), 13)
 
 # rope round each wrist and the beam, and round the crossing
@@ -455,7 +585,7 @@ for w, s in ((wl, 1), (wr, -1)):
         for i in range(41):
             a = i / 40 * 2 * math.pi
             cy, cz = WOOD_Y + .05, w.z - .01
-            loop.append(V((x + .006 * math.sin(a * 2 + k), cy + math.cos(a) * .150, cz + math.sin(a) * .118 + .004 * math.sin(k * 3))))
+            loop.append(V((x + .006 * math.sin(a * 2 + k), cy + math.cos(a) * .135, cz + math.sin(a) * .100 + .004 * math.sin(k * 3))))
         ropes.append(loop)
 for k in range(9):
     for g in (1, -1):
@@ -466,7 +596,7 @@ for k in range(9):
             r_ = V((math.cos(a) * .118, 0, math.cos(a) * .118 * g))
             loop.append(V((o, WOOD_Y + .10 + math.sin(a) * .135, beam_z - o * g)) + r_)
         ropes.append(loop)
-strands("rope", ropes, .0075, ROPE, taper=False)
+strands("rope", ropes, .0062, ROPE, taper=False)
 
 
 # ---------------------------------------------------------------- the hill
@@ -475,14 +605,14 @@ def hill(x, y):
     h = .25 - 1.9 * (1 - math.exp(-(r / 6.5) ** 2)) - .0
     h += .30 * noise.noise(V((x * .35, y * .35, 1))) + .13 * noise.noise(V((x * 1.1, y * 1.1, 4)))
     rid = 1 - abs(noise.noise(V((x * .8, y * .8, 9)))) * 2
-    h += .16 * max(0, rid) ** 2
-    h += .035 * noise.noise(V((x * 4, y * 4, 2))) + .012 * noise.noise(V((x * 13, y * 13, 2)))
+    h += .10 * max(0, rid) ** 2
+    h += .045 * noise.noise(V((x * 3, y * 3, 2))) + .018 * noise.noise(V((x * 13, y * 13, 2)))
     return h
 
 
-NX, NY = 420, 520
+NX, NY = 900, 1000
 xs = np.linspace(-1, 1, NX)
-xs = np.sign(xs) * np.abs(xs) ** 1.6 * 14
+xs = np.sign(xs) * np.abs(xs) ** 1.25 * 14
 ys = np.linspace(-9.5, 9, NY)
 vs = [(x, y, hill(x, y)) for y in ys for x in xs]
 fs = [(j * NX + i, j * NX + i + 1, (j + 1) * NX + i + 1, (j + 1) * NX + i) for j in range(NY - 1) for i in range(NX - 1)]
@@ -493,15 +623,15 @@ bpy.ops.import_scene.gltf(filepath=f"{D}/tex/b/boulder.gltf")
 new = [o for o in bpy.data.objects if o not in before]
 rock = [o for o in new if o.type == "MESH"][0]
 size = max(rock.dimensions)
-for i in range(150):
+for i in range(420):
     big = i < 9
     if big:                                 # wedged round the foot of the cross
         a = i / 9 * 2 * math.pi
         x, y = math.cos(a) * random.uniform(.22, .34), WOOD_Y + .1 + math.sin(a) * random.uniform(.22, .32)
-        r = random.uniform(.13, .24)
+        r = random.uniform(.09, .15)
     else:
         x, y = random.gauss(0, 2.4), random.uniform(-7, 3)
-        r = random.choice([.06, .09, .12, .16, .25, .5]) * random.uniform(.7, 1.3)
+        r = random.choice([.03, .04, .05, .07, .10, .16]) * random.uniform(.7, 1.3)
         if abs(x) < .5 and y < 0 and r > .2:
             continue
     o = link(bpy.data.objects.new("rock", rock.data))
@@ -535,18 +665,18 @@ else:
     tc = n.new("ShaderNodeTexCoord")
     mp = n.new("ShaderNodeMapping")
     env = n.new("ShaderNodeTexEnvironment")
-    env.image = bpy.data.images.load(f"{D}/hdri/sky.hdr")
+    env.image = bpy.data.images.load(f"{D}/hdri/storm.hdr")
     mp.vector_type = "POINT"
     # the sun sits at u = .593 of the picture; bring it to just beside +Y, a little up
-    mp.inputs["Rotation"].default_value = (math.radians(-8), 0, math.radians(-90 + (.593 - .5) * -360 + 2))
+    mp.inputs["Rotation"].default_value = (math.radians(26), 0, math.radians(-90 + (.475 - .5) * -360))
     l.new(tc.outputs["Generated"], mp.inputs[0])
     l.new(mp.outputs[0], env.inputs[0])
     # what the camera sees is darker and stormier than what lights the scene
     gm, tint, lp, mix = [n.new("ShaderNode" + x) for x in ("Gamma", "MixRGB", "LightPath", "MixRGB")]
-    gm.inputs[1].default_value = 2.7
+    gm.inputs[1].default_value = 1.7
     tint.blend_type = "MULTIPLY"
     tint.inputs[0].default_value = 1
-    tint.inputs[2].default_value = (1.25, .80, .56, 1)
+    tint.inputs[2].default_value = (1.05, .95, .86, 1)
     l.new(env.outputs[0], gm.inputs[0])
     l.new(gm.outputs[0], tint.inputs[1])
     l.new(lp.outputs["Is Camera Ray"], mix.inputs[0])
@@ -554,16 +684,17 @@ else:
     l.new(tint.outputs[0], mix.inputs[2])
     l.new(mix.outputs[0], bg.inputs[0])
     bg.inputs[1].default_value = .30
-    sun("rim", 7.0, (1, .60, .30), (-.45, -1, -.34), 1.2)
-    sun("rim2", 1.6, (1, .66, .42), (.75, -1, -.22), 3)
+    sun("rim", 6.0, (1, .80, .58), (-.38, -1, -.75), 1.2)
+    sun("rim2", 1.8, (.80, .88, 1), (.85, -.7, -.35), 4)
+    sun("fill", .35, (1, .86, .70), (.7, 1, -.45), 12)
 
 cam = bpy.data.cameras.new("cam")
 co_ = link(bpy.data.objects.new("cam", cam))
 sc.camera = co_
 if A.close:
-    co_.location, aim, cam.lens = (-.9, -3.6, FEET + .9), V((0, 0, FEET + 1.25)), 75
+    co_.location, aim, cam.lens = (-.5, -3.6, FEET + .75), V((0, 0, FEET + 1.18)), 62
 else:
-    co_.location, aim, cam.lens = (-1.0, -6.6, -.25), V((.02, 0, 2.12)), 56
+    co_.location, aim, cam.lens = (-1.0, -6.6, -.25), V((.0, 0, 2.20)), 56
 co_.rotation_mode = "QUATERNION"
 co_.rotation_quaternion = (aim - co_.location).to_track_quat("-Z", "Y")
 sc.render.engine = "CYCLES"
@@ -576,4 +707,7 @@ sc.view_settings.view_transform = "AgX"
 if not A.clay:
     sc.view_settings.look = "AgX - Medium High Contrast"
 sc.render.filepath = A.out
+if A.save:
+    bpy.ops.wm.save_as_mainfile(filepath=A.save)
+    sys.exit()
 bpy.ops.render.render(write_still=True)
