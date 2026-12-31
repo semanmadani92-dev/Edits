@@ -140,6 +140,7 @@ mottle(SKIN, (.19, .095, .055), (.38, .20, .12), 9)
 mottle(CLOTH, (.24, .19, .13), (.52, .45, .36), 7)
 IRON = material("iron", (.05, .045, .04), .5, Metallic=1)
 WOOD = textured("wood", "wood", (1.6, 1.6, .7), .55, .9)
+BOARD = textured("board", "wood", (1.6, 1.6, .7), 1.5, .6, .9)
 GROUND = textured("ground", "ground", (.35, .35, .35), .42, 1.0, .25)
 
 # ---------------------------------------------------------------- the body
@@ -574,6 +575,7 @@ top_z = beam_z + .72
 timber("post", (.175, TH, top_z + 1), (0, WOOD_Y + .012 + TH / 2, (top_z - 1) / 2), 1)
 beam = timber("beam", (1.95, .14, .155), (0, WOOD_Y + .012 + .08, beam_z), 5)
 sign = timber("sign", (.40, .03, .17), (.01, WOOD_Y - .012, top_z - .20), 9)
+sign.data.materials[0] = BOARD
 sign.rotation_euler = (0, math.radians(-3), 0)
 tx = bpy.data.curves.new("inri", "FONT")
 tx.body = "I N R I"
@@ -607,7 +609,7 @@ def hill(x, y):
     h += .30 * noise.noise(V((x * .35, y * .35, 1))) + .13 * noise.noise(V((x * 1.1, y * 1.1, 4)))
     rid = 1 - abs(noise.noise(V((x * .8, y * .8, 9)))) * 2
     h += .10 * max(0, rid) ** 2
-    h += .045 * noise.noise(V((x * 3, y * 3, 2))) + .018 * noise.noise(V((x * 13, y * 13, 2)))
+    h += .045 * noise.noise(V((x * 3, y * 3, 2))) + .05 * abs(noise.noise(V((x * 6, y * 6, 7)))) + .022 * noise.noise(V((x * 13, y * 13, 2)))
     return h
 
 
@@ -624,15 +626,15 @@ bpy.ops.import_scene.gltf(filepath=f"{D}/tex/b/boulder.gltf")
 new = [o for o in bpy.data.objects if o not in before]
 rock = [o for o in new if o.type == "MESH"][0]
 size = max(rock.dimensions)
-for i in range(420):
+for i in range(1100):
     big = i < 9
     if big:                                 # wedged round the foot of the cross
         a = i / 9 * 2 * math.pi
         x, y = math.cos(a) * random.uniform(.22, .34), WOOD_Y + .1 + math.sin(a) * random.uniform(.22, .32)
         r = random.uniform(.09, .15)
     else:
-        x, y = random.gauss(0, 2.4), random.uniform(-7, 3)
-        r = random.choice([.03, .04, .05, .07, .10, .16]) * random.uniform(.7, 1.3)
+        x, y = random.gauss(0, 2.4), random.uniform(-7, 2.5)
+        r = random.choice([.03, .04, .05, .06, .08, .11, .16, .26]) * random.uniform(.7, 1.3)
         if abs(x) < .5 and y < 0 and r > .2:
             continue
     o = link(bpy.data.objects.new("rock", rock.data))
@@ -684,7 +686,7 @@ else:
     l.new(env.outputs[0], mix.inputs[1])
     l.new(tint.outputs[0], mix.inputs[2])
     l.new(mix.outputs[0], bg.inputs[0])
-    bg.inputs[1].default_value = .30
+    bg.inputs[1].default_value = .17
     sun("rim", 6.0, (1, .80, .58), (-.38, -1, -.75), 1.2)
     sun("rim2", 1.8, (.80, .88, 1), (.85, -.7, -.35), 4)
     sun("fill", .35, (1, .86, .70), (.7, 1, -.45), 12)
@@ -695,13 +697,14 @@ sc.camera = co_
 if A.close:
     co_.location, aim, cam.lens = (-.5, -3.6, FEET + .75), V((0, 0, FEET + 1.18)), 62
 else:
-    co_.location, aim, cam.lens = (-1.0, -6.6, -.25), V((.0, 0, 2.20)), 56
+    co_.location, aim, cam.lens = (-1.0, -6.6, -.25), V((.0, 0, 2.32)), 62
 co_.rotation_mode = "QUATERNION"
 co_.rotation_quaternion = (aim - co_.location).to_track_quat("-Z", "Y")
 sc.render.engine = "CYCLES"
 sc.cycles.samples = A.samples
 sc.cycles.use_denoising = True
 sc.cycles.max_bounces = 6
+sc.render.film_transparent = not A.clay       # the sky goes in behind him afterwards
 sc.render.resolution_x = A.width
 sc.render.resolution_y = A.width * 16 // 9
 sc.view_settings.view_transform = "AgX"
