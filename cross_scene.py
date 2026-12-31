@@ -155,7 +155,11 @@ body.data.materials.append(SKIN)
 for v in body.data.vertices:                # leaner than the model comes
     k = min(1, max(0, (v.co.z - .15) / .1)) * min(1, max(0, (1.40 - v.co.z) / .08))
     waist = math.exp(-((v.co.z - 1.08) / .10) ** 2) if abs(v.co.x) < .2 else 0
+    if abs(v.co.x) > .33 and v.co.z < .93:   # not the hands
+        k = 0
     v.co -= v.normal * (.007 + .001 * waist) * k
+    up = min(1, max(0, (v.co.z - 1.02) / .12)) * min(1, max(0, (1.42 - v.co.z) / .05))
+    v.co.x -= math.copysign(min(abs(v.co.x), .16) * .11 * up, v.co.x)       # a narrower rib cage
 
 # joint: (rest head, rest tail, parent). Left side is +X.
 J = {
@@ -366,6 +370,12 @@ def scalp_lock(p, n):
     return st
 
 
+SCALP = material("scalp", (.02, .012, .008), .8)
+me.materials.append(SCALP)
+for f in me.polygons:
+    c = restpt(f.center)
+    if c.z > 1.54 and abs(c.x) < .1 and (c.z > 1.628 or c.y > -.065 + (1.64 - c.z) * .8):
+        f.material_index = 1
 pts = scalp_points(15000, lambda c: c.z > 1.535 and (c.z > 1.622 or c.y > -.07 + (1.64 - c.z) * .8))
 random.shuffle(pts)
 strands("hair", locks(pts, 420, scalp_lock, .80), .00062, HAIR)
@@ -586,15 +596,6 @@ for w, s in ((wl, 1), (wr, -1)):
             a = i / 40 * 2 * math.pi
             cy, cz = WOOD_Y + .05, w.z - .01
             loop.append(V((x + .006 * math.sin(a * 2 + k), cy + math.cos(a) * .135, cz + math.sin(a) * .100 + .004 * math.sin(k * 3))))
-        ropes.append(loop)
-for k in range(9):
-    for g in (1, -1):
-        o = (k - 4) * .017
-        loop = []
-        for i in range(33):
-            a = i / 32 * 2 * math.pi
-            r_ = V((math.cos(a) * .118, 0, math.cos(a) * .118 * g))
-            loop.append(V((o, WOOD_Y + .10 + math.sin(a) * .135, beam_z - o * g)) + r_)
         ropes.append(loop)
 strands("rope", ropes, .0062, ROPE, taper=False)
 
