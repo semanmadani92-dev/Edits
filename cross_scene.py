@@ -160,7 +160,10 @@ for v in body.data.vertices:                # leaner than the model comes
         k = 0
     v.co -= v.normal * (.007 + .001 * waist) * k
     up = min(1, max(0, (v.co.z - 1.02) / .12)) * min(1, max(0, (1.42 - v.co.z) / .05))
-    v.co.x -= math.copysign(min(abs(v.co.x), .16) * .11 * up, v.co.x)       # a narrower rib cage
+    v.co.x -= math.copysign(min(abs(v.co.x), .16) * .22 * up, v.co.x)       # a narrower rib cage
+    if abs(v.co.x) < .20 and v.co.y < .02:   # and a flat, starved chest instead of big muscles
+        fl = min(1, max(0, (v.co.z - 1.04) / .10)) * min(1, max(0, (1.36 - v.co.z) / .08)) * min(1, (.20 - abs(v.co.x)) / .05)
+        v.co.y += (.02 - v.co.y) * .26 * fl
 
 # joint: (rest head, rest tail, parent). Left side is +X.
 J = {
@@ -193,7 +196,7 @@ rig.select_set(True)
 body.select_set(True)
 bpy.ops.object.parent_set(type="ARMATURE_AUTO")
 dm = next(m for m in body.modifiers if m.type == "ARMATURE")
-dm.use_deform_preserve_volume = True
+dm.use_deform_preserve_volume = False      # keeping volume swells the chest when the arms go up
 body.modifiers.move(body.modifiers.find(dm.name), 0)        # pose first, sculpted detail after
 
 # where each bone points (world directions) and how far it rolls about itself
@@ -259,10 +262,10 @@ for v, (x, y, z) in zip(me.vertices, rest):  # ribs and a hollow belly
     ax = abs(x)
     chest = min(1, max(0, (z - 1.07) / .04)) * min(1, max(0, (1.27 - z) / .06)) * min(1, max(0, (ax - .035) / .03))
     rib = math.sin((z + ax * (.55 if y < 0 else -.35)) / .029 * math.pi) * .5
-    v.co += v.normal * .0052 * rib * chest
+    v.co += v.normal * .0085 * rib * chest
     if y < .02:
         arch = 1.115 - ax * 1.1               # the edge of the rib cage
-        v.co -= v.normal * .013 * math.exp(-((z - arch + .055) / .045) ** 2) * max(0, 1 - ax / .13)
+        v.co -= v.normal * .017 * math.exp(-((z - arch + .055) / .045) ** 2) * max(0, 1 - ax / .13)
 bpy.data.objects.remove(body)
 bpy.data.objects.remove(rig)
 him = link(bpy.data.objects.new("him", me))
@@ -447,7 +450,7 @@ for r in range(ROWS):
         n = noise.noise(V((math.cos(a) * 2.5, math.sin(a) * 2.5, 3)))
         ln = .235 + .055 * math.cos(a - KNOT) + .05 * n
         rip = math.sin(a * 23 + n * 9) * (.008 + .022 * min(1, t * 3))
-        vs.append(ring(a, .016 + .030 * min(1, t * 3) + rip, -ln * t))
+        vs.append(ring(a, .012 + .010 * min(1, t * 3) + rip * .6, -ln * t))
         if r < ROWS - 1:
             fs.append((r * SEG + s, r * SEG + (s + 1) % SEG, (r + 1) * SEG + (s + 1) % SEG, (r + 1) * SEG + s))
 drape = mesh("drape", vs, fs, CLOTH)
@@ -479,10 +482,10 @@ for o in (drape, tail):
     c = o.modifiers.new("cloth", "CLOTH")
     st = c.settings
     st.quality = 5
-    st.mass = .25
+    st.mass = .4
     st.tension_stiffness = st.compression_stiffness = 12
     st.shear_stiffness = 4
-    st.bending_stiffness = .06
+    st.bending_stiffness = .02
     st.air_damping = 2
     st.vertex_group_mass = "pin"
     c.collision_settings.distance_min = .004
